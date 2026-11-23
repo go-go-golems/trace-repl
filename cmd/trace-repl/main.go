@@ -16,8 +16,8 @@ import (
 	"github.com/go-go-golems/glazed/pkg/cmds/values"
 	"github.com/go-go-golems/glazed/pkg/help"
 	help_cmd "github.com/go-go-golems/glazed/pkg/help/cmd"
-	"github.com/go-go-golems/picocalc-trace/cmd/trace-repl/doc"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracerepl"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/doc"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepl"
 	"github.com/spf13/cobra"
 )
 

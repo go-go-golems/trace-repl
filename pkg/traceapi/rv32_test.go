@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/pkg/traceapi"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracecompiler"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracerepo"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/traceapi"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracecompiler"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepo"
 )
 
 // rv32VM is a session-like VM with rv32, compiler and the working tree's

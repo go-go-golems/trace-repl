@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracerepo"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepo"
 )
 
 func repoVM(t *testing.T, repo *tracerepo.Repo) *goja.Runtime {
@@ -34,7 +34,7 @@ func TestRepoAndMountsInASession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	readme, err := os.ReadFile(filepath.Join(root, "cmd", "trace-repl", "README.md"))
+	readme, err := os.ReadFile(filepath.Join(root, "tools", "trace-repl", "README.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,14 +42,14 @@ func TestRepoAndMountsInASession(t *testing.T) {
 	first, second := repoVM(t, repo), repoVM(t, repo)
 	for expr, want := range map[string]string{
 		"typeof __repo": "undefined",
-		"repo.read('cmd/trace-repl/README.md').sha256":                                     hex.EncodeToString(sum[:]),
-		"repo.read('cmd/trace-repl/README.md').revision":                                   "worktree",
+		"repo.read('tools/trace-repl/README.md').sha256":                                   hex.EncodeToString(sum[:]),
+		"repo.read('tools/trace-repl/README.md').revision":                                 "worktree",
 		"repo.show('eaf0872', 'picocalc-os/compiler/typed-rv32.js').bytes":                 "33175",
 		"repo.show('eaf0872', 'picocalc-os/compiler/typed-rv32.js').revision":              "eaf087281dbad1183f23eff353145d1c8a413e64",
 		"repo.resolve('eaf0872')":                                                          "eaf087281dbad1183f23eff353145d1c8a413e64",
 		"repo.list('picocalc-os/tools', 'eaf0872').some(e => e.name === 'rv32-interp.js')": "true",
 		"repo.list('picocalc-os/tools', '25cd108').some(e => e.name === 'rv32-interp.js')": "false",
-		"Object.keys(repo.read('cmd/trace-repl/README.md')).join()":                        "path,revision,sha256,bytes,gzip,text",
+		"Object.keys(repo.read('tools/trace-repl/README.md')).join()":                      "path,revision,sha256,bytes,gzip,text",
 		"mounts.board.json()[0].value":                                                     "1.5",
 		"mounts.board.revision + ' ' + mounts.board.name":                                  "mount board",
 		"JSON.stringify(mounts)":                                                           `[{"name":"board","path":"` + board + `","sha256":"` + mounts0(t, board) + `","bytes":25,"gzip":false}]`,

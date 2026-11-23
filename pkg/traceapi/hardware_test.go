@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/pkg/traceapi"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracehardware"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/traceapi"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracehardware"
 )
 
 func hardwareVM(t *testing.T, study *tracehardware.Study) *goja.Runtime {
@@ -21,7 +21,7 @@ func hardwareVM(t *testing.T, study *tracehardware.Study) *goja.Runtime {
 
 func loadStudy(t *testing.T) *tracehardware.Study {
 	t.Helper()
-	roots, err := filepath.Glob("../../ttmp/2026/11/21/PICOCALC-PIE-LOOPS--*")
+	roots, err := filepath.Glob("../../../../ttmp/2026/11/21/PICOCALC-PIE-LOOPS--*")
 	if err != nil || len(roots) != 1 {
 		t.Fatalf("expected one device study: %v (%v)", roots, err)
 	}

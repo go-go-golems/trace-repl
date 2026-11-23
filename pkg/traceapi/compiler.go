@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracecompiler"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracerepo"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracecompiler"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepo"
 )
 
 //go:embed compiler.js

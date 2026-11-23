@@ -2,7 +2,7 @@ package traceapi
 
 import (
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracesimd"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracesimd"
 )
 
 const (

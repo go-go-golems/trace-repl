@@ -93,10 +93,10 @@ A study that was not mounted is still a global, and it says why it is empty. Wit
 
 ## 3. A first session
 
-From the repository root, build the binary and start a service in a terminal multiplexer, so that the service outlives your shell. The Go module expects the adjacent checkout `../go-go-golems/go-go-goja`. `go run ./cmd/trace-repl` works everywhere this guide writes `trace-repl`, but every invocation then pays for a compile.
+From the repository root, build the binary and start a service in a terminal multiplexer, so that the service outlives your shell. The Go module expects the adjacent checkout `../go-go-golems/go-go-goja`. `go run ./tools/trace-repl` works everywhere this guide writes `trace-repl`, but every invocation then pays for a compile.
 
 ```sh
-go build -o ~/bin/trace-repl ./cmd/trace-repl
+go build -o ~/bin/trace-repl ./tools/trace-repl
 tmux new-session -d -s trace-repl \
   'trace-repl serve --archive ttmp/2026/11/21/PICOCALC-ROW-IR--trace-the-ray-row-through-gcc-and-llvm-optimization-passes'
 tmux capture-pane -pt trace-repl -S -5     # the last line reads "trace REPL ready" with the address
@@ -123,7 +123,7 @@ trace-repl eval --session "$sid" --code 'q.run(middle.count()).value'
 The first two cells declare bindings and return nothing. The third uses both bindings. It counts 144 events in `row`'s middle-end timeline: the pass prints of the checked variant's 195 middle-end events that can contain `row`. For anything longer than one line, put the cell in a file and send it on stdin. When you are done, release the session:
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/05-static-metric.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/05-static-metric.js
 trace-repl close --session "$sid"
 ```
 
@@ -132,7 +132,7 @@ trace-repl close --session "$sid"
 A *cell* is a JavaScript program in script syntax. The service evaluates it in the session's VM and returns the value of its last expression as JSON. That is all the protocol does, and the rest of the API is ordinary JavaScript. The rules that matter in practice all follow from the bindings persisting:
 
 - **Top-level declarations last for the whole session.** Declaring `const row` a second time is a `SyntaxError` with a hint. Declare names you intend to reassign with `let`. If a cell fails before a top-level `let`, `const` or `class` it declares has been initialized (in `throw ...; const late = 1`, for example), that name stays unusable for the rest of the session. The error names it, and choosing a new name or opening a new session recovers. Names the failing cell had already initialized remain usable.
-- **Wrap reusable scripts in a function.** Every file under `cmd/trace-repl/examples/` is one expression, `(() => { ... })()`. Its locals vanish when it returns, so you can send it again and again to the same session.
+- **Wrap reusable scripts in a function.** Every file under `tools/trace-repl/examples/` is one expression, `(() => { ... })()`. Its locals vanish when it returns, so you can send it again and again to the same session.
 - **End with `undefined` to keep a large value without shipping it.** `const big = ...; undefined` stores the binding, and a later `big.length` reads from it. A result larger than 512 KiB is refused.
 - **Errors do not end the session.** A failing cell returns `{"ok":false,"error":"..."}`, and `eval` exits with status 1. The next cell runs normally.
 - **Console output travels with the result.** `console.log("rows", 3); [1, 2, 3].length` returns `{"ok":true,"value":3,"console":[{"kind":"log","message":"rows 3"}]}`.
@@ -353,7 +353,7 @@ trace-repl eval --session "$sid" --args-file arms.json --arg rev='"worktree"' < 
 **Jobs.** Anything longer than the 15-second cell deadline runs as a *job*: a cell with its own deadline, up to the service's `--max-job` (10 minutes by default). A job runs in the same VM, so it sees every binding and its own declarations persist.
 
 ```sh
-trace-repl eval --session "$sid" --job --job-timeout 300 < cmd/trace-repl/examples/19-policy-sweep.js
+trace-repl eval --session "$sid" --job --job-timeout 300 < tools/trace-repl/examples/19-policy-sweep.js
 job=$(trace-repl eval --session "$sid" --job --detach --code 'longWork()')
 trace-repl job --session "$sid" --job-id "$job"          # state, and the result once finished
 trace-repl job --session "$sid" --job-id "$job" --stop   # interrupt it
@@ -419,5 +419,5 @@ The service is for trusted researchers on one machine. It binds only loopback ad
 - `trace-repl help trace-repl-query-examples`: 25 runnable scripts with their outputs, from orientation to board statistics.
 - `trace-repl help trace-repl-js-api`: every global, method, result shape, status and error code.
 - `trace-repl help trace-repl-cli-and-http`: commands, flags, logging, limits and the HTTP protocol.
-- `cmd/trace-repl/README.md`: the original service notes, including the SIMD lab loader.
+- `tools/trace-repl/README.md`: the original service notes, including the SIMD lab loader.
 - `ttmp/2026/11/21/PICOCALC-TRACE-REPL--a-persistent-compiler-evidence-repl-in-go-and-javascript/index.md`: the design history and the persona studies that shaped the API.
