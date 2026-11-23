@@ -13,7 +13,7 @@
 // initialisation, argument conversion) is JavaScript and stays JavaScript: the
 // trace REPL's rv32 global runs those statements in the session VM and hands
 // this package the resulting registers, memory and counts to update in place
-// (see pkg/traceapi/rv32.js).
+// (see tools/trace-repl/pkg/traceapi/rv32.js).
 package tracerv32
 
 import (

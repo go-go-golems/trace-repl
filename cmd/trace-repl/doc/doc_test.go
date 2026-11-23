@@ -50,7 +50,7 @@ func TestPagesLoad(t *testing.T) {
 	}
 }
 
-// The examples page quotes every script of cmd/trace-repl/examples verbatim,
+// The examples page quotes every script of tools/trace-repl/examples verbatim,
 // so an edited script cannot leave a stale copy in the help.
 func TestExamplesPageQuotesEveryScript(t *testing.T) {
 	page, err := docFS.ReadFile("02-trace-repl-query-examples.md")

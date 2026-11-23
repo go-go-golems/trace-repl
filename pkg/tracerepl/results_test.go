@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/pkg/traceresults"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/traceresults"
 	"github.com/rs/zerolog"
 )
 

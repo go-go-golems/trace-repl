@@ -14,7 +14,7 @@ import (
 
 func actualRoot(t *testing.T) string {
 	t.Helper()
-	dirs, err := filepath.Glob("../../ttmp/2026/11/21/PICOCALC-PIE-LOOPS--*")
+	dirs, err := filepath.Glob("../../../../ttmp/2026/11/21/PICOCALC-PIE-LOOPS--*")
 	if err != nil || len(dirs) != 1 {
 		t.Fatalf("locate study: %v %v", dirs, err)
 	}

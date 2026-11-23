@@ -1,7 +1,7 @@
 // Package traceresults keeps named workbench results as JSON files in one
 // directory. A record is written whole to a temporary file and renamed into
 // place, so a reader never sees half of one. The package knows nothing about
-// sessions: callers build the record (pkg/tracerepl adds the session, script
+// sessions: callers build the record (tools/trace-repl/pkg/tracerepl adds the session, script
 // digest, args and revision) and the store names, writes, lists and reads it.
 package traceresults
 

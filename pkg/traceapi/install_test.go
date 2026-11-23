@@ -6,13 +6,13 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/pkg/traceapi"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracearchive"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/traceapi"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracearchive"
 )
 
 func loadArchive(t *testing.T) *tracearchive.Archive {
 	t.Helper()
-	roots, err := filepath.Glob("../../ttmp/2026/11/21/PICOCALC-ROW-IR--*")
+	roots, err := filepath.Glob("../../../../ttmp/2026/11/21/PICOCALC-ROW-IR--*")
 	if err != nil || len(roots) != 1 {
 		t.Fatalf("expected one archived fixture: %v (%v)", roots, err)
 	}
