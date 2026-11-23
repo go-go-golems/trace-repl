@@ -2,7 +2,7 @@
  * The host injects one bridge object, __rv32, and deletes it after this script runs.
  * Public global: rv32 = {run, profile, classify, Rv32Fault, help}, the same interface as
  * typedRv32Interp. run() executes the reference's setup statements here, unchanged, and hands
- * the registers, guest memory and counts it built to Go (pkg/tracerv32), which runs the
+ * the registers, guest memory and counts it built to Go (tools/trace-repl/pkg/tracerv32), which runs the
  * reference's loop in place on those typed arrays. Results therefore have the reference's
  * types: counts is a Uint32Array, bytes a Uint8Array view without the stack, registers an
  * Int32Array.

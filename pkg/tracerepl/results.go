@@ -7,7 +7,7 @@ import (
 
 	"github.com/dop251/goja"
 	"github.com/go-go-golems/go-go-goja/pkg/engine"
-	"github.com/go-go-golems/picocalc-trace/pkg/traceresults"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/traceresults"
 	"github.com/pkg/errors"
 )
 

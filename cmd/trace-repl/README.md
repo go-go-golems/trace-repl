@@ -13,7 +13,7 @@ The binary carries four help pages, embedded from `doc/`:
 | `trace-repl help trace-repl-js-api` | The JavaScript API reference: every global, method, result shape, status and error code. |
 | `trace-repl help trace-repl-cli-and-http` | Commands, flags, logging, limits and the HTTP protocol. |
 
-`trace-repl help` lists them, and `trace-repl help --ui` browses them. The examples page is generated: after editing a script, run `python3 cmd/trace-repl/examples/gen-doc.py --bin BIN --addr ADDR` against a service on the ROW-IR archive. `doc/doc_test.go` fails when a script is not quoted verbatim. Logging flags (`--log-level`, `--log-format`, `--log-file`) belong to the root command and apply to `serve`.
+`trace-repl help` lists them, and `trace-repl help --ui` browses them. The examples page is generated: after editing a script, run `python3 tools/trace-repl/examples/gen-doc.py --bin BIN --addr ADDR` against a service on the ROW-IR archive. `doc/doc_test.go` fails when a script is not quoted verbatim. Logging flags (`--log-level`, `--log-format`, `--log-file`) belong to the root command and apply to `serve`.
 
 ## Start and query
 
@@ -21,13 +21,13 @@ Run these commands from the repository root. The Go module uses the adjacent che
 
 ```sh
 tmux new-session -d -s trace-repl \
-  'go run ./cmd/trace-repl serve --archive ttmp/2026/11/21/PICOCALC-ROW-IR--trace-the-ray-row-through-gcc-and-llvm-optimization-passes'
+  'go run ./tools/trace-repl serve --archive ttmp/2026/11/21/PICOCALC-ROW-IR--trace-the-ray-row-through-gcc-and-llvm-optimization-passes'
 tmux capture-pane -pt trace-repl -S -10
-sid=$(go run ./cmd/trace-repl open)
-go run ./cmd/trace-repl eval --session "$sid" --code 'q.help()'
-go run ./cmd/trace-repl eval --session "$sid" --code 'const doubled = n => n * 2'
-go run ./cmd/trace-repl eval --session "$sid" --code 'doubled(21)'
-go run ./cmd/trace-repl close --session "$sid"
+sid=$(go run ./tools/trace-repl open)
+go run ./tools/trace-repl eval --session "$sid" --code 'q.help()'
+go run ./tools/trace-repl eval --session "$sid" --code 'const doubled = n => n * 2'
+go run ./tools/trace-repl eval --session "$sid" --code 'doubled(21)'
+go run ./tools/trace-repl close --session "$sid"
 ```
 
 Before it listens, the server inflates every pass-dump stream once and checks it against the manifest digest and each index header; a damaged capture stops startup, and every reference a session hands out cites verified bytes. It then writes a readiness record with its address. To choose another port, give every command the same `--addr 127.0.0.1:PORT`. To query the independent ESP32-P4 timing captures as well, pass `--device-study ttmp/2026/11/21/PICOCALC-PIE-LOOPS--infer-and-lower-packed-loop-regions-in-unchanged-typed-programs` when starting the server. `hardware.pairs(baseline, candidate, phase)` gives within-block paired device times and `hardware.loads(treatment?)` gives the on-device cold compile cost of each treatment. Without `--device-study`, `hardware.help().available` is false and every data call fails with `missingDeviceStudy`; guest instruction counts in `profiles` are not a substitute for device time. To join compiler SIMD decisions to per-PC execution counts, pass `--simd-study FILE`, one `p4-simd-evidence-v1` JSON file holding RV32 images, decisions with byte ranges, complete per-PC traces and packet sets. The server verifies image digests, ranges, PCs and exact step sums before listening and refuses a malformed file. `simd.executions(decisionID, traceID, role)` sums executions inside one role's ranges and refuses a decision and trace from different images. Without the flag, or with a file that records nothing, `simd.help().available` is false and every data call fails with `missingSIMDStudy` or `emptySIMDStudy`. Server logs support `--log-level debug`. The CLI also reads multi-line programs from stdin when `--code` is absent.
@@ -51,10 +51,10 @@ q.run(kernel.timeline("middle", { follow: true }).measure(allocas).changes().whe
 The SIMD lab service on `127.0.0.1:3794` mounts the ray packet experiments and physics reference. Use the same address for each request. From the project checkout:
 
 ```sh
-sid=$(go run ./cmd/trace-repl open --addr 127.0.0.1:3794)
-go run ./cmd/trace-repl eval --addr 127.0.0.1:3794 --session "$sid" \
+sid=$(go run ./tools/trace-repl open --addr 127.0.0.1:3794)
+go run ./tools/trace-repl eval --addr 127.0.0.1:3794 --session "$sid" \
   --code "simd.executions('empty-row','empty-opening','scalar-lane-load')"
-go run ./cmd/trace-repl close --addr 127.0.0.1:3794 --session "$sid"
+go run ./tools/trace-repl close --addr 127.0.0.1:3794 --session "$sid"
 ```
 
 The query counts 9,182 dynamic instructions on the captured opening-scene workload and returns the image digest, the static byte intervals and contributing instruction addresses. The prior packed producer executed 26,070 lane loads on the same fixture. Cross-image address joins fail explicitly. To start an equivalent study or replay its example cells, see the [capture and launch scripts](../../ttmp/2026/11/21/PICOCALC-SIMD-LAB--choosing-simd-packet-boundaries-in-the-typed-compiler-on-esp32-p4/scripts/evidence).
@@ -108,7 +108,7 @@ const frame = c.native.rayBench.openingFrame(program)      // {trap: false, resu
 rv32.profile(program, frame.counts).filter(r => r.steps)   // per-function rows, as typedRv32Interp.profile
 ```
 
-The equivalence is tested on 4,000 seeded random programs against the reference in the same VM, and on the opening frame of the default and `{policy: "stock"}` compiles against digests recorded from the reference under Node (`pkg/traceapi/rv32_test.go`). Entry offsets must be integers, as `typedRv32.compile` produces them.
+The equivalence is tested on 4,000 seeded random programs against the reference in the same VM, and on the opening frame of the default and `{policy: "stock"}` compiles against digests recorded from the reference under Node (`tools/trace-repl/pkg/traceapi/rv32_test.go`). Entry offsets must be integers, as `typedRv32.compile` produces them.
 
 ## Read repository files and mounted inputs
 
@@ -131,10 +131,10 @@ A service holds at most 32 sessions. A session that nobody has used for `--idle`
 A cell must finish within 15 seconds. A job is a cell with its own deadline, up to the service's `--max-job` (default `10m`). It runs in the same session VM, so it sees every binding of earlier cells and its own top-level declarations persist. While a job is queued or running, the session refuses cells and other jobs at once with HTTP 409 and the job's ID, instead of letting them wait out their deadline. A job's result obeys the same 512 KiB limit as a cell's. A session remembers its last 16 finished jobs.
 
 ```sh
-go run ./cmd/trace-repl eval --session "$sid" --job --job-timeout 300 < sweep.js   # waits and prints the result like eval
-job=$(go run ./cmd/trace-repl eval --session "$sid" --job --detach --code 'longWork()')
-go run ./cmd/trace-repl job --session "$sid" --job-id "$job"           # state, and the result once finished
-go run ./cmd/trace-repl job --session "$sid" --job-id "$job" --stop    # interrupt it
+go run ./tools/trace-repl eval --session "$sid" --job --job-timeout 300 < sweep.js   # waits and prints the result like eval
+job=$(go run ./tools/trace-repl eval --session "$sid" --job --detach --code 'longWork()')
+go run ./tools/trace-repl job --session "$sid" --job-id "$job"           # state, and the result once finished
+go run ./tools/trace-repl job --session "$sid" --job-id "$job" --stop    # interrupt it
 ```
 
 Interrupting `eval --job` with Ctrl-C stops the job on the service as well. Closing the session stops its job with the reason "job stopped because its session was closed".

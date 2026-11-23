@@ -19,7 +19,7 @@ ShowPerDefault: true
 SectionType: Example
 ---
 
-This page walks through the 25 scripts in `cmd/trace-repl/examples/`. Each one answers one concrete question about the ray tracer's compiled code. The page shows the script verbatim, the output it produced against the `PICOCALC-ROW-IR` capture, and what to notice in that output. Read the scripts in order to learn the API by use. Or jump to the part you need, and copy a script as the starting point for your own question.
+This page walks through the 25 scripts in `tools/trace-repl/examples/`. Each one answers one concrete question about the ray tracer's compiled code. The page shows the script verbatim, the output it produced against the `PICOCALC-ROW-IR` capture, and what to notice in that output. Read the scripts in order to learn the API by use. Or jump to the part you need, and copy a script as the starting point for your own question.
 
 Every script follows two conventions that make it safe to send repeatedly to the same session:
 
@@ -30,13 +30,13 @@ Open a session and send one script on stdin:
 
 ```sh
 sid=$(trace-repl open)
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/05-static-metric.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/05-static-metric.js
 ```
 
 `run-all.sh` runs every script in one new session and prints `ok` or `FAIL` per script. It passes its arguments to `open`, `eval` and `close`, and it reads the binary from `TRACE_REPL`:
 
 ```sh
-TRACE_REPL=~/bin/trace-repl cmd/trace-repl/examples/run-all.sh --addr 127.0.0.1:3791
+TRACE_REPL=~/bin/trace-repl tools/trace-repl/examples/run-all.sh --addr 127.0.0.1:3791
 ```
 
 Scripts 01 to 16 need only the archive. Scripts 17 to 25 also read the service's repository, which by default is the checkout the service was started in. Script 24 writes the record `example-opening-frame` into the service's results directory. None of them needs a device or SIMD study.
@@ -64,7 +64,7 @@ Run these two first against any service you did not start yourself. They say wha
 Before building on a service, find out which archive it holds, which functions and arms it can answer about, and which questions will come back unavailable.
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/01-orientation.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/01-orientation.js
 ```
 
 ```js
@@ -112,7 +112,7 @@ trace-repl eval --session "$sid" < cmd/trace-repl/examples/01-orientation.js
 How large is the archive? A count is a plan, and `q.run` evaluates it.
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/02-event-counts.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/02-event-counts.js
 ```
 
 ```js
@@ -146,7 +146,7 @@ The archive is a set of pass-print streams. These scripts find events by their f
 Where did the loop vectorizer first run in the checked variant's middle end, and which events have a loop scope?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/03-find-passes.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/03-find-passes.js
 ```
 
 ```js
@@ -202,7 +202,7 @@ trace-repl eval --session "$sid" < cmd/trace-repl/examples/03-find-passes.js
 What does `row` look like after EarlyCSE at ordinal 74, and where does it load from `%work`?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/04-read-a-print.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/04-read-a-print.js
 ```
 
 ```js
@@ -288,7 +288,7 @@ A metric counts instructions in one snapshot. Bound to a whole timeline, it show
 How many `i32` loads through `row`'s first argument exist after event 74?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/05-static-metric.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/05-static-metric.js
 ```
 
 ```js
@@ -320,7 +320,7 @@ The value is 6 static instruction sites, and each witness is a counted line with
 Across `row`'s whole middle-end timeline of 144 events, which passes changed the number of those loads?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/06-pass-effects.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/06-pass-effects.js
 ```
 
 ```js
@@ -351,7 +351,7 @@ Exactly one: EarlyCSE at ordinal 74 took the count from 11 to 6. The script keep
 Which instructions use the loads through argument 0?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/07-def-use.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/07-def-use.js
 ```
 
 ```js
@@ -413,7 +413,7 @@ Backend prints after instruction selection are machine functions. Their property
 Which machine-function properties does `row` have after the virtual register rewriter, and when did `NoVRegs` become true?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/08-machine-properties.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/08-machine-properties.js
 ```
 
 ```js
@@ -489,7 +489,7 @@ Profiles hold executed work per compiled arm, in their own units, kept apart fro
 How much work does each compiled program execute on the opening workload?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/09-profile-totals.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/09-profile-totals.js
 ```
 
 ```js
@@ -527,7 +527,7 @@ trace-repl eval --session "$sid" < cmd/trace-repl/examples/09-profile-totals.js
 What is loop strength reduction worth to the checked row under `llc`?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/10-compare-arms.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/10-compare-arms.js
 ```
 
 ```js
@@ -566,7 +566,7 @@ LSR removes 41,949 executed instructions, 3.29% of the count without it. `matche
 How many direct stack accesses does the stock Typed compile execute?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/11-sum-totals.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/11-sum-totals.js
 ```
 
 ```js
@@ -603,7 +603,7 @@ Parameters, bundles and explanations work on any plan.
 Which passes removed at least `minimum` loads, for `minimum` 1 and 4?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/12-parameters.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/12-parameters.js
 ```
 
 ```js
@@ -630,7 +630,7 @@ The predicate reads the parameter through `ctx.param` and declares it in `depend
 Evaluate three unrelated plans in one call and keep the answers apart.
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/13-bundle.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/13-bundle.js
 ```
 
 ```js
@@ -698,7 +698,7 @@ A bundle result is `{kind: "bundle", outputs, keys}`, and every output is a comp
 What does a plan consist of, and what has this session cached?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/16-explain-and-cache.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/16-explain-and-cache.js
 ```
 
 ```js
@@ -789,7 +789,7 @@ Two kinds of no: a gap in the capture comes back as a result with a reason; a ma
 Where in the source is `row`, and which other capabilities are unavailable?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/14-unavailable.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/14-unavailable.js
 ```
 
 ```js
@@ -816,7 +816,7 @@ The answer is a result, not an error: status `unavailable`, reason `missingDebug
 What happens when the question itself is wrong?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/15-errors.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/15-errors.js
 ```
 
 ```js
@@ -858,7 +858,7 @@ The same session loads the Typed compiler at any revision and runs its output on
 How do the Step 19 compiler (`04b0854`) and the working tree differ on the ray tracer?
 
 ```sh
-trace-repl eval --session "$sid" --arg base='"04b0854"' < cmd/trace-repl/examples/17-compile-at-revisions.js
+trace-repl eval --session "$sid" --arg base='"04b0854"' < tools/trace-repl/examples/17-compile-at-revisions.js
 ```
 
 ```js
@@ -891,7 +891,7 @@ The digests are equal, so both images render the same opening frame. The working
 Where does the kernel-policy ray tracer spend its executed instructions?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/18-opening-frame.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/18-opening-frame.js
 ```
 
 ```js
@@ -925,7 +925,7 @@ trace-repl eval --session "$sid" < cmd/trace-repl/examples/18-opening-frame.js
 What do the five named policies cost in compile time, and what do they buy in executed instructions?
 
 ```sh
-trace-repl eval --session "$sid" --job --job-timeout 300 < cmd/trace-repl/examples/19-policy-sweep.js
+trace-repl eval --session "$sid" --job --job-timeout 300 < tools/trace-repl/examples/19-policy-sweep.js
 ```
 
 ```js
@@ -962,7 +962,7 @@ All five render the same frame (`b3c26cc8`). Host compile time grows several-fol
 Which instructions of `typedRayLitRow` run most often in the opening frame?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/20-hot-pcs.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/20-hot-pcs.js
 ```
 
 ```js
@@ -1007,7 +1007,7 @@ trace-repl eval --session "$sid" < cmd/trace-repl/examples/20-hot-pcs.js
 How does one function's tape change through the backend's transforms, and how many register homes does the planner assign?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/21-watch-the-passes.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/21-watch-the-passes.js
 ```
 
 ```js
@@ -1049,7 +1049,7 @@ Sessions read their own inputs from the repository, keep results with provenance
 Did the candidate image beat the control on the ESP32-P4, block by block?
 
 ```sh
-trace-repl eval --session "$sid" --arg board='"ttmp/2026/11/21/PICOCALC-RAY-PARITY--make-typed-compiler-optimizations-cumulative-and-close-the-ray-tracer-s-gap-to-c/various/92-board-reuse"' < cmd/trace-repl/examples/22-board-evidence.js
+trace-repl eval --session "$sid" --arg board='"ttmp/2026/11/21/PICOCALC-RAY-PARITY--make-typed-compiler-optimizations-cumulative-and-close-the-ray-tracer-s-gap-to-c/various/92-board-reuse"' < tools/trace-repl/examples/22-board-evidence.js
 ```
 
 ```js
@@ -1086,7 +1086,7 @@ The rows come from `repo.read`, so nothing is pasted into the cell, and the reco
 Has the policy table changed since the RV32 backend was split into modules?
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/23-files-at-revisions.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/23-files-at-revisions.js
 ```
 
 ```js
@@ -1133,7 +1133,7 @@ The SHA-256 is the same at `2a5be8f` and in the working tree. `repo.show` resolv
 Keep a frame measurement beyond this session, and see what the record says about how it was made.
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/24-save-a-result.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/24-save-a-result.js
 ```
 
 ```js
@@ -1168,7 +1168,7 @@ The record names the session, whether a cell or a job saved it (`unit`), the rep
 Summarize six control timings, and compare control with candidate block by block.
 
 ```sh
-trace-repl eval --session "$sid" < cmd/trace-repl/examples/25-summary-statistics.js
+trace-repl eval --session "$sid" < tools/trace-repl/examples/25-summary-statistics.js
 ```
 
 ```js

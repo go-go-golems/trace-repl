@@ -9,14 +9,14 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/pkg/traceapi"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracerepl"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/traceapi"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepl"
 	"github.com/rs/zerolog"
 )
 
 // workbookCase is one example of research/workbook.md, with its body copied
 // verbatim. Expectations come from the workbook and from the independent
-// oracle in pkg/tracearchive/workbook_oracle_test.go, never from this library.
+// oracle in tools/trace-repl/pkg/tracearchive/workbook_oracle_test.go, never from this library.
 // The assertions do not depend on result shapes: they search the JSON value
 // (or the error) for the leaves the workbook names.
 type workbookCase struct {
@@ -154,7 +154,7 @@ func jsonLeaves(v any, nums *[]float64, bools *[]bool, texts *[]string) {
 	}
 }
 
-// TestWorkbookExamples needs the sibling's pkg/traceapi/query.js. It evaluates
+// TestWorkbookExamples needs the sibling's tools/trace-repl/pkg/traceapi/query/*.js. It evaluates
 // each example in one persistent session of the served product, as an agent
 // would, after the workbook's common bindings.
 func TestWorkbookExamples(t *testing.T) {

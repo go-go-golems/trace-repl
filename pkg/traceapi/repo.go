@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracerepo"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepo"
 )
 
 //go:embed repo.js

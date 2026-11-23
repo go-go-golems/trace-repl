@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs every example script in one fresh session and prints one line per script.
-#   cmd/trace-repl/examples/run-all.sh                                  # service on the default address
-#   TRACE_REPL=/tmp/trace-repl cmd/trace-repl/examples/run-all.sh --addr 127.0.0.1:3796
+#   tools/trace-repl/examples/run-all.sh                                  # service on the default address
+#   TRACE_REPL=/tmp/trace-repl tools/trace-repl/examples/run-all.sh --addr 127.0.0.1:3796
 # Every argument is passed to open, eval and close. Examples 01-16 need only the archive;
 # 17-25 also read the service's repository (by default the checkout it was started in).
 # Example 24 writes the record example-opening-frame into the service's results directory.

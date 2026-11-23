@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/pkg/traceapi"
-	"github.com/go-go-golems/picocalc-trace/pkg/tracesimd"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/traceapi"
+	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracesimd"
 )
 
 func rv32(word byte, n int) ([]byte, string) {

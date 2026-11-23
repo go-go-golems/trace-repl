@@ -15,7 +15,7 @@ import (
 
 func actualArchive(t testing.TB) *Archive {
 	t.Helper()
-	dirs, err := filepath.Glob("../../ttmp/2026/11/21/PICOCALC-ROW-IR--*")
+	dirs, err := filepath.Glob("../../../../ttmp/2026/11/21/PICOCALC-ROW-IR--*")
 	if err != nil || len(dirs) != 1 {
 		t.Fatalf("find archive: %v %v", dirs, err)
 	}

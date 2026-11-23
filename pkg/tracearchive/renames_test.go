@@ -10,7 +10,7 @@ import (
 // ordinal 17 and rewrites the calls to fastcc in the same pass, so the body
 // changes; the alias in ordinal 16's print is what identifies the rename.
 func TestRenamesFollowGlobalOptAliasResolution(t *testing.T) {
-	dirs, err := filepath.Glob("../../ttmp/2026/11/21/PICOCALC-SHADOW-LLVM--*")
+	dirs, err := filepath.Glob("../../../../ttmp/2026/11/21/PICOCALC-SHADOW-LLVM--*")
 	if err != nil || len(dirs) != 1 {
 		t.Fatalf("find SHADOW-LLVM archive: %v %v", dirs, err)
 	}
