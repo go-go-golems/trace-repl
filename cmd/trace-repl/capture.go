@@ -39,6 +39,7 @@ type captureSettings struct {
 	TargetCFlags     []string `glazed:"target-cflags"`
 	Print            string   `glazed:"print"`
 	DebugPassManager bool     `glazed:"debug-pass-manager"`
+	ModuleScope      bool     `glazed:"module-scope"`
 	Backend          bool     `glazed:"backend"`
 	Remarks          bool     `glazed:"remarks"`
 	AllRemarks       bool     `glazed:"all-remarks"`
@@ -57,14 +58,14 @@ type captureSettings struct {
 func newCaptureCommand() *captureCommand {
 	return &captureCommand{CommandDescription: cmds.NewCommandDescription("capture",
 		cmds.WithShort("Run clang, opt and llc with every pass printing, and write a verified capture for serve"),
-		cmds.WithLong(`Compiles C/C++ sources (or takes LLVM modules) for each target and optimization level,
-runs opt's default<On> pipeline and llc with -print-after-all (or -print-changed), records the
-optimization remarks of both, and writes a capture directory that serve, passes, remarks and
-compare read. One variant per target and level, named <target>-<level> (e.g. x86_64-o2).
+		cmds.WithLong("Compiles C/C++ sources (or takes LLVM modules) for each target and optimization level,\n"+
+			"runs opt's `default<On>` pipeline and llc with -print-after-all (opt: or -print-changed), records the\n"+
+			"optimization remarks of both, and writes a capture directory that serve, passes, remarks and\n"+
+			"compare read. One variant per target and level, named `<target>-<level>` (e.g. x86_64-o2).\n"+`
 
-  trace-repl capture sqlite3.c --function sqlite3VdbeExec --target x86_64 --target wasm32 \
-      --cflags "-DSQLITE_THREADSAFE=0" --output /tmp/vdbe
-  trace-repl serve --archive /tmp/vdbe
+    trace-repl capture sqlite3.c --function sqlite3VdbeExec --target x86_64 --target wasm32 \
+        --cflags "-DSQLITE_THREADSAFE=0" --output /tmp/vdbe
+    trace-repl serve --archive /tmp/vdbe
 
 See 'trace-repl help trace-repl-capture' for the format, sizes and choices.`),
 		cmds.WithArguments(
@@ -82,7 +83,8 @@ See 'trace-repl help trace-repl-capture' for the format, sizes and choices.`),
 			fields.New("cflags", fields.TypeString, fields.WithHelp("Extra front-end flags, split like a shell: \"-I inc -DNDEBUG -nostdinc\"")),
 			fields.New("target-cflags", fields.TypeStringList, fields.WithHelp("TARGET=FLAGS: front-end flags for one target only, e.g. 'wasm32=-mbulk-memory -msimd128'; repeat per target")),
 			fields.New("print", fields.TypeChoice, fields.WithChoices(tracecapture.PrintAfterAll, tracecapture.PrintChanged), fields.WithDefault(tracecapture.PrintAfterAll),
-				fields.WithHelp("after-all: a print after every pass (-print-after-all); changed: only passes that changed IR (-print-changed=quiet, several times smaller)")),
+				fields.WithHelp("opt's print mode. after-all: a print after every pass (-print-after-all); changed: only passes that changed the IR (-print-changed=quiet; smaller, not faster). llc always prints after every pass")),
+			fields.New("module-scope", fields.TypeBool, fields.WithDefault(false), fields.WithHelp("opt -print-module-scope: loop passes print whole functions, so their changes are attributed exactly; prints the whole module every time (small inputs only)")),
 			fields.New("debug-pass-manager", fields.TypeBool, fields.WithDefault(true), fields.WithHelp("Also record opt -debug-pass-manager (which passes and analyses ran, including on unprinted functions)")),
 			fields.New("backend", fields.TypeBool, fields.WithDefault(true), fields.WithHelp("Also run llc -print-after-all on opt's output")),
 			fields.New("remarks", fields.TypeBool, fields.WithDefault(true), fields.WithHelp("Record optimization remarks (-pass-remarks-output) of opt and llc")),
@@ -125,7 +127,7 @@ func (c *captureCommand) RunIntoGlazeProcessor(ctx context.Context, parsed *valu
 	opts := tracecapture.Options{
 		TargetCFlags: targetFlags,
 		Inputs:       s.Inputs, Output: s.Output, Force: s.Force, Name: s.Name, Title: s.Title, Functions: s.Functions,
-		Levels: s.Levels, Targets: s.Targets, CFlags: cflags, Print: s.Print, DebugPassManager: s.DebugPassManager,
+		Levels: s.Levels, Targets: s.Targets, CFlags: cflags, Print: s.Print, ModuleScope: s.ModuleScope, DebugPassManager: s.DebugPassManager,
 		Backend: s.Backend, Remarks: s.Remarks, AllRemarks: s.AllRemarks, DebugLines: s.DebugLines, Variant: s.Variant,
 		Clang: s.Clang, Opt: s.Opt, LLC: s.LLC, LLVMLink: s.LLVMLink, LLVMDis: s.LLVMDis, Jobs: s.Jobs, Keep: s.Keep,
 	}

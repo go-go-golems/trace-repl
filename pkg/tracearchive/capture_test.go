@@ -210,3 +210,48 @@ func TestCaptureRefusesDamage(t *testing.T) {
 		t.Fatalf("empty dir: %v", err)
 	}
 }
+
+// The printer numbers metadata and attribute groups module-wide in a module
+// print and per function in a function print; the body digest must not see
+// that, but must still see a change in which nodes are shared.
+func TestBodyDigestIgnoresPrinterNumbering(t *testing.T) {
+	body := func(a, b, c string) string {
+		return "; Function Attrs: nounwind\ndefine i32 @f(ptr %p) " + c + " {\nentry:\n" +
+			"  %x = load i32, ptr %p, align 4, !tbaa " + a + "\n" +
+			"  %y = load i32, ptr %p, align 4, !tbaa " + b + "\n  ret i32 %x\n}\n"
+	}
+	same1 := measureFunction(body("!5", "!5", "#0"), "ir")
+	same2 := measureFunction(body("!12", "!12", "#3"), "ir")
+	other := measureFunction(body("!12", "!13", "#3"), "ir")
+	if same1.BodySHA256 != same2.BodySHA256 {
+		t.Fatal("renumbered metadata changed the digest")
+	}
+	if other.BodySHA256 == same2.BodySHA256 {
+		t.Fatal("a different metadata sharing kept the digest")
+	}
+}
+
+// Loop passes print loop fragments only; their changes appear at the next
+// whole-function print, which names them.
+func TestLoopPassesFoldIntoTheNextPrint(t *testing.T) {
+	a := openFixture(t)
+	steps, err := a.FunctionTimeline("x86_64-o2", "middle", "sum_squares")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var at43 *PassStep
+	for i := range steps {
+		if steps[i].Ordinal == 43 {
+			at43 = &steps[i]
+		}
+	}
+	if at43 == nil || at43.Pass != "SimplifyCFGPass" || !containsString(at43.LoopPasses, "LoopRotatePass") ||
+		!containsString(at43.LoopPasses, "LICMPass") || at43.LoopEvents == 0 {
+		t.Fatalf("ordinal 43: %+v", at43)
+	}
+	for _, tt := range TotalsByPass(steps) {
+		if tt.Pass == "SimplifyCFGPass" && tt.Mixed == 0 {
+			t.Fatalf("SimplifyCFGPass totals count no mixed run: %+v", tt)
+		}
+	}
+}

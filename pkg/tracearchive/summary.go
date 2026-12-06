@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -57,6 +58,13 @@ type PassStep struct {
 	// opcode whose count changed (as "op:<opcode>").
 	Delta map[string]int `json:"delta"`
 	Ref   Ref            `json:"ref"`
+	// LoopPasses are the passes that printed only loop fragments between the
+	// previous print of the function and this one (LICMPass, LoopRotatePass,
+	// IndVarSimplifyPass, ...). Their changes are invisible until this print,
+	// so this step's Changed and Delta include them; LoopEvents counts those
+	// fragment prints. Capture with -print-module-scope to separate them.
+	LoopPasses []string `json:"loopPasses,omitempty"`
+	LoopEvents int      `json:"loopEvents,omitempty"`
 }
 
 type summaryKey struct{ variant, phase, function string }
@@ -123,6 +131,8 @@ func cloneCounts(m map[string]int) map[string]int {
 func functionTimeline(text string, events []Event, dialect, function string) []PassStep {
 	steps := []PassStep{}
 	var prev *FunctionStats
+	var loopPasses []string
+	loopEvents := 0
 	for _, e := range events {
 		body := text[e.Ref.Start:e.Ref.End]
 		step := PassStep{Variant: e.Variant, Phase: e.Phase, Ordinal: e.Ordinal, Pass: e.Pass, Header: e.Header, Ref: e.Ref}
@@ -144,6 +154,12 @@ func functionTimeline(text string, events []Event, dialect, function string) []P
 		} else {
 			fnText, form = extractFunction(body, function)
 			if fnText == "" {
+				if prev != nil && isLoopFragment(e.Header, body) {
+					loopEvents++
+					if len(loopPasses) == 0 || !containsString(loopPasses, e.Pass) {
+						loopPasses = append(loopPasses, e.Pass)
+					}
+				}
 				continue
 			}
 		}
@@ -156,10 +172,33 @@ func functionTimeline(text string, events []Event, dialect, function string) []P
 			step.Changed = prev.BodySHA256 != st.BodySHA256
 			step.Delta = statsDelta(prev, st)
 		}
+		if loopEvents > 0 {
+			step.LoopPasses, step.LoopEvents = loopPasses, loopEvents
+			loopPasses, loopEvents = nil, 0
+		}
 		prev = st
 		steps = append(steps, step)
 	}
 	return steps
+}
+
+// isLoopFragment: a new-PM loop pass's print, which shows the loop's blocks
+// ("; Preheader:" ... ) and no definition. With -filter-print-funcs, loop
+// passes print only loops of the chosen functions.
+func isLoopFragment(header, print string) bool {
+	if !strings.Contains(print, "\n; Preheader:") && !strings.Contains(print, "\n; Loop:") {
+		return false
+	}
+	return !strings.Contains(print, "\ndefine ") && !strings.Contains(print, "# Machine code for function ")
+}
+
+func containsString(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }
 
 // headerNamesFunction: an omitted new-PM header "X on f", "X on [module]" or
@@ -228,11 +267,36 @@ func extractFunction(print, function string) (string, string) {
 var (
 	vectorType = regexp.MustCompile(`<(\d+|vscale) x `)
 	slotIndex  = regexp.MustCompile(`^\d+B\t`)
-	irAssign   = regexp.MustCompile(`^(%[-\w$.]+|%"[^"]*"|%\d+) = `)
-	mirFlags   = map[string]bool{"frame-setup": true, "frame-destroy": true, "nnan": true, "ninf": true, "nsz": true, "arcp": true,
+	// Metadata (!12) and attribute-group (#3) numbers are assigned by the
+	// printer: module-wide in a module print, per function in a function
+	// print. The digest renumbers them by first appearance in the function.
+	numbered = regexp.MustCompile(`[!#]\d+`)
+	irAssign = regexp.MustCompile(`^(%[-\w$.]+|%"[^"]*"|%\d+) = `)
+	mirFlags = map[string]bool{"frame-setup": true, "frame-destroy": true, "nnan": true, "ninf": true, "nsz": true, "arcp": true,
 		"contract": true, "afn": true, "reassoc": true, "nuw": true, "nsw": true, "exact": true, "nofpexcept": true, "nomerge": true,
 		"unpredictable": true, "noconvergent": true, "disjoint": true, "nneg": true}
 )
+
+// canonicalNumbers returns a line rewriter that renames !N and #N in order
+// of first appearance across the lines it is given.
+func canonicalNumbers() func(string) string {
+	seen := map[string]string{}
+	counts := map[byte]int{}
+	return func(line string) string {
+		if !strings.ContainsAny(line, "!#") {
+			return line
+		}
+		return numbered.ReplaceAllStringFunc(line, func(ref string) string {
+			if c, ok := seen[ref]; ok {
+				return c
+			}
+			c := ref[:1] + "$" + strconv.Itoa(counts[ref[0]])
+			counts[ref[0]]++
+			seen[ref] = c
+			return c
+		})
+	}
+}
 
 func measureFunction(text, form string) *FunctionStats {
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
@@ -248,7 +312,11 @@ func measureFunction(text, form string) *FunctionStats {
 		}
 	}
 	h := sha256.New()
+	canon := canonicalNumbers()
 	for _, line := range lines {
+		if form == "ir" {
+			line = canon(line)
+		}
 		h.Write([]byte(line))
 		h.Write([]byte{'\n'})
 	}
@@ -410,6 +478,9 @@ type PassTotal struct {
 	Delta   map[string]int `json:"delta"`
 	// Ordinals lists the ordinals of the runs that changed the function.
 	Ordinals []int `json:"ordinals"`
+	// Mixed counts changed runs whose delta also holds the changes of loop
+	// passes printed only as fragments before them (PassStep.LoopPasses).
+	Mixed int `json:"mixed"`
 }
 
 // TotalsByPass sums a timeline by pass, in order of each pass's first run.
@@ -428,6 +499,9 @@ func TotalsByPass(steps []PassStep) []PassTotal {
 		if s.Changed {
 			t.Changed++
 			t.Ordinals = append(t.Ordinals, s.Ordinal)
+			if len(s.LoopPasses) > 0 {
+				t.Mixed++
+			}
 		}
 		for k, v := range s.Delta {
 			t.Delta[k] += v

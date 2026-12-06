@@ -89,7 +89,7 @@
       .filter(s => (o.all || s.changed || s.first) && (!o.pass || s.pass === o.pass))
       .map(s => ({ ordinal: s.ordinal, pass: s.pass, changed: s.changed, first: s.first, printed: s.printed,
         instructions: s.stats ? s.stats.instructions : null, blocks: s.stats ? s.stats.blocks : null, calls: s.stats ? s.stats.calls : null,
-        delta: s.delta, ref: s.ref }));
+        delta: s.delta, loopPasses: s.loopPasses || [], ref: s.ref }));
   };
   FunctionHandle.prototype.passTotals = function (phase) {
     const p = normalizePhase(this.variant, phase === undefined ? defaultPhase(this.variant) : requireString(phase, 'passTotals(phase)'));

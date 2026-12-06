@@ -197,8 +197,9 @@
       '  a.compareRemarks({ left, right, function? })                              // remark counts by kind, pass and name',
       '  run.describe()   // target, level, tools, the exact commands, their times; run.module("initial" | "final" | "assembly")',
       'delta keys: instructions, blocks, calls, intrinsics, vector, lines, stackLoads, stackStores and op:<opcode> (IR opcode or MIR opcode).',
-      '"changed" compares the function\'s text with its previous print in the same stream (MIR slot indexes ignored). Loop-fragment prints are',
-      'left out. Under capture --print changed, only passes that changed something print; the others do not appear at all.',
+      '"changed" compares the function\'s text with its previous print in the same stream (MIR slot indexes and the printer\'s !N / #N numbering',
+      'ignored). Loop passes print only loop fragments, so their changes appear in the next whole-function print: that row lists them in loopPasses,',
+      'and passTotals counts such runs as mixed. Under capture --print changed, only passes that changed something print at all.',
     ].join('\n'),
     remarks: () => [
       'Optimization remarks are what passes reported (opt and llc -pass-remarks-output): passed (inlined, vectorized, hoisted, ...), missed (and why),',

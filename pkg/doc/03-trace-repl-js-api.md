@@ -18,7 +18,7 @@ ShowPerDefault: true
 SectionType: GeneralTopic
 ---
 
-This page lists what a trace REPL session offers to JavaScript, global by global. It is a reference: it states each member's arguments, what it returns and what it refuses. It does not argue for the design. For the concepts behind the archive API (plans, states, timelines, statuses and units), read `trace-repl help trace-repl-user-guide`. For complete scripts, read `trace-repl help trace-repl-query-examples`. The running service is the final authority: every global and most objects answer `.help()`, and `q.help(topic)` expands each concept.
+This page lists what a trace REPL session offers to JavaScript, global by global. It is a reference: it states each member's arguments, what it returns and what it refuses. It does not argue for the design. For the concepts behind the archive API (plans, states, timelines, statuses and units), read `trace-repl help trace-repl-user-guide`. For complete scripts, read `trace-repl help trace-repl-capture` (a capture of your own) and `trace-repl help trace-repl-query-examples` (the PicoCalc capture). The running service is the final authority: every global and most objects answer `.help()`, and `q.help(topic)` expands each concept.
 
 ## How to read this reference
 
@@ -30,7 +30,7 @@ The archive half of the API separates plans from eager values, and the tables ma
 | **eager** | Returns a plain value immediately. |
 | **handle** | Returns an object that builds plans or values, such as a variant, a function or a selector. It is neither a plan nor a result. |
 
-The workbench half (`compiler`, `rv32`, `repo`, `results`, `stats`) is ordinary eager JavaScript. Signatures use `?` for optional arguments, and `{a, b}` for an options object. Names in `code` are literal.
+The workbench half (`repo`, `results`, `stats`, and the PicoCalc plugin's `compiler` and `rv32`) is ordinary eager JavaScript. Signatures use `?` for optional arguments, and `{a, b}` for an options object. Names in `code` are literal.
 
 ## Session environment
 
@@ -46,11 +46,11 @@ A session is one goja VM with standard ECMAScript built-ins. It has no `require`
 | --- | --- | --- |
 | `q` | always (`--archive` is required) | q: the query engine |
 | `a` | always | a: the archive |
-| `profiles` | always | profiles |
-| `hardware` | always; data calls need `--device-study` | hardware |
-| `simd` | always; data calls need `--simd-study` | simd |
-| `compiler` | always; reads the repository | compiler |
-| `rv32` | always | rv32 |
+| `profiles` | always; data calls need a PicoCalc capture's profiles | profiles |
+| `hardware` | `serve --picocalc`; data calls need `--device-study` | hardware |
+| `simd` | `serve --picocalc`; data calls need `--simd-study` | simd |
+| `compiler` | `serve --picocalc`; reads the repository, which must be a ds-js-os checkout | compiler |
+| `rv32` | `serve --picocalc` | rv32 |
 | `repo`, `mounts` | always | repo and mounts |
 | `results` | always | results |
 | `stats` | always | stats |
@@ -85,6 +85,9 @@ A session is one goja VM with standard ECMAScript built-ins. It has no `require`
 | `a.streams()` | eager | `[{variant, phase, events, streamSHA}]`, one entry per stream. |
 | `a.events()` | plan | Every event of every stream (see "Event selections"). |
 | `a.variant(name)` | handle | A run (see below). An unknown name throws `[unknownVariant]` and lists the valid ones. |
+| `a.comparePasses({left, right, function, phase?, rightFunction?, all?})` | eager | One function in two variants, per pass: `[{pass, left, right, only}]`, where `left` and `right` are that side's `fn.passTotals()` row (or `null`) and `only` is `"left"`, `"right"`, `"both"` or `"neither"` (with `all: true`). Computed by the host. |
+| `a.compareRemarks({left, right, function?, rightFunction?})` | eager | Remark counts by kind, pass and name on both sides: `[{kind, pass, name, left, right, difference}]`, largest difference first. |
+| `a.manifest()` | eager | The capture's `manifest.json` (`null` for a PicoCalc ticket). |
 | `a.stats()` | eager | Counters of the engine's archive bridge: `inflatedBytes`, `moduleLoads`, `profileLoads`, `profileReads`, `streamInflations`, `textReads`. |
 | `a.help()` | eager | Event fields and scope kinds. |
 
@@ -102,7 +105,9 @@ A session is one goja VM with standard ECMAScript built-ins. It has no `require`
 | `run.initialModule()` | handle | The module before any pass (see below). |
 | `run.renames()` | eager | `[{from, to, ordinal, method}]`. `method` is `"alias"` (GlobalOpt resolved an alias of a vanished function) or `"body"` (a new name carries exactly the vanished function's last body). |
 | `run.finalImage()` | handle | An image reference, an input to `q.joinPCs`. It is not a plan. |
-| `run.remarks()` | handle | `.forEvent(event)` is a plan for optimization remarks. It is `unavailable` (`missingRemarksArtifact`) without a remarks file. |
+| `run.remarks()` | handle | Optimization remarks: `.forEvent(event)` and `.forFunction(name)` and `.all(filter?)` are plans; `.list(filter?)` returns rows `{variant, phase, index, kind, pass, name, function, file, line, column, hotness, message, args}` and `.summary(filter?)` counts by kind, pass and name; `.phases()` lists the phases with remarks. The filter is `{phase, function, kind, pass, name}`. A plan is `unavailable` (`missingRemarksArtifact`) without a remarks file. Remarks carry no ordinal, so `forEvent(e)` returns every remark of `e`'s pass on `e`'s function. |
+| `run.describe()` | eager | `{variant, phases, remarks, capture}`; `capture` is the manifest's variant: target, level, printed functions, print mode, inputs, tool versions, and each step's command, seconds and peak RSS. |
+| `run.module(kind)` | eager | Module text: `"initial"` (given to opt), `"final"` (opt's output) or `"assembly"` (llc's). |
 
 The initial module, `run.initialModule()`:
 
@@ -127,6 +132,10 @@ The initial module, `run.initialModule()`:
 | `fn.initialState()` | plan | The function in the initial module. |
 | `fn.aliases()` | eager | Earlier names, newest first: `[{name, ordinal, method}]`. |
 | `fn.with(fragment)` | eager | The fragment's members bound to this function. |
+| `fn.passes(phase?, {all?, pass?})` | eager | What each pass did, computed by the host from the verified stream: `[{ordinal, pass, changed, first, printed, instructions, blocks, calls, delta, loopPasses, ref}]`. Without `all`, only the first print and the passes that changed the function. `delta` holds `instructions`, `blocks`, `calls`, `intrinsics`, `vector`, `lines` and `op:NAME` changes. `loopPasses` lists the loop passes whose fragment prints came before this print, whose changes are included. The default phase is `middle`. |
+| `fn.passTotals(phase?)` | eager | Per pass: `{pass, runs, changed, mixed, delta, ordinals}`. |
+| `fn.stats(phase, ordinal?)` | eager | The function's measures at its last print, or at its last print at or before `ordinal` (with `asOf` and `pass`): `{form, lines, blocks, instructions, calls, intrinsics, vector, stackLoads, stackStores, opcodes, bodySHA256}`. |
+| `fn.remarks(filter?)` | eager | `run.remarks().list()` of this function. |
 
 ### Event selections
 
@@ -260,6 +269,10 @@ C arms count QEMU guest instructions inside the row symbol, and Typed arms count
 | `.asEndpoints()` | For two states, reports the interval and the events between them. |
 
 The result is `{kind: "comparison", status, before, after, valueType, unit, delta, percent?, denominator?, equal?, transition?, matchedOn, interval?}`.
+
+## The PicoCalc plugin
+
+`hardware`, `simd`, `compiler` and `rv32` belong to the PicoCalc workbench plugin (`pkg/picocalc`), installed by `serve --picocalc` (or implied by `--device-study` or `--simd-study`). Without it they are not defined, and `info` reports `plugins: []`. They read the ds-js-os repository given as `--repo`.
 
 ## hardware: device timings
 

@@ -1,9 +1,10 @@
-"""Regenerate tools/trace-repl/doc/02-trace-repl-query-examples.md from the example scripts.
+"""Regenerate pkg/doc/02-trace-repl-query-examples.md from the PicoCalc example scripts.
 
-    python3 tools/trace-repl/examples/gen-doc.py --bin ~/bin/trace-repl --addr 127.0.0.1:3791
-    python3 tools/trace-repl/examples/gen-doc.py --outputs DIR      # DIR/NN-name.json from earlier runs
+    python3 examples/picocalc/gen-doc.py --bin ~/bin/trace-repl --addr 127.0.0.1:3791
+    python3 examples/picocalc/gen-doc.py --outputs DIR      # DIR/NN-name.json from earlier runs
 
-It runs every script in one new session of a service started on the PICOCALC-ROW-IR archive
+It runs every script in one new session of a service started on the PICOCALC-ROW-IR archive with
+--picocalc and --repo set to a ds-js-os checkout
 (script 19 as a job), then writes the page: each script verbatim (doc/doc_test.go checks that),
 its real output abridged (64-character digests cut to 8, long arrays cut with "... N more"), and the
 prose below. The prose quotes numbers from the outputs; after a compiler or archive change, check
@@ -17,7 +18,7 @@ parser.add_argument("--addr", default="127.0.0.1:3791")
 parser.add_argument("--outputs", help="read NN-name.json responses from this directory instead of running the scripts")
 opts = parser.parse_args()
 here = os.path.dirname(os.path.abspath(__file__))
-repo = os.path.normpath(os.path.join(here, "..", "..", ".."))
+repo = os.path.normpath(os.path.join(here, "..", ".."))
 examples = here
 
 
@@ -81,7 +82,7 @@ def keep(d, *keys):
     return {k: d[k] for k in keys if k in d}
 
 
-RUN = 'trace-repl eval --session "$sid" < tools/trace-repl/examples/%s.js'
+RUN = 'trace-repl eval --session "$sid" < examples/picocalc/%s.js'
 PARTS = [
     ("Orientation", "Run these two first against any service you did not start yourself. They say what the service holds and what it cannot answer."),
     ("Events and prints", "The archive is a set of pass-print streams. These scripts find events by their fields and read the print an event wrote."),
@@ -147,14 +148,14 @@ EX = [
          ask="What happens when the question itself is wrong?",
          notice="Refusals throw. `err.code` is stable for programs to branch on. `q.run` refusals add `err.got` (what arrived) and `err.fix` (the call you probably meant). An out-of-range ordinal names the valid range, and an unknown name lists the valid ones."),
     dict(n="17-compile-at-revisions", part=7, title="The compiler at two revisions",
-         run='trace-repl eval --session "$sid" --arg base=\'"04b0854"\' < tools/trace-repl/examples/17-compile-at-revisions.js',
+         run='trace-repl eval --session "$sid" --arg base=\'"04b0854"\' < examples/picocalc/17-compile-at-revisions.js',
          ask="How do the Step 19 compiler (`04b0854`) and the working tree differ on the ray tracer?",
          notice="The digests are equal, so both images render the same opening frame. The working tree's image is 56 bytes smaller and executes 160,304 fewer instructions (4.7%). A commit is evaluated once per session and then reused, while `\"worktree\"` is re-read on every call, so an edit shows up in the next cell."),
     dict(n="18-opening-frame", part=7, title="Profile the opening frame",
          ask="Where does the kernel-policy ray tracer spend its executed instructions?",
          notice="`frameProfile` runs the frame on the native interpreter and returns per-function rows. Shading (`typedRayLitRow`) takes 2,299,371 of 3,239,635 steps and tracing (`typedRayComputeRow`) 925,448. `--arg policy='\"default\"'` profiles another policy."),
     dict(n="19-policy-sweep", part=7, title="Sweep the policies as a job", max_items=5,
-         run='trace-repl eval --session "$sid" --job --job-timeout 300 < tools/trace-repl/examples/19-policy-sweep.js',
+         run='trace-repl eval --session "$sid" --job --job-timeout 300 < examples/picocalc/19-policy-sweep.js',
          ask="What do the five named policies cost in compile time, and what do they buy in executed instructions?",
          notice="All five render the same frame (`b3c26cc8`). Host compile time grows several-fold from `stock` to `kernel` (the milliseconds vary from run to run), while frame steps fall from 15.5 million to 3.2 million. The sweep takes about a second, so it would also fit in a cell. It runs as a job to show the pattern: the same script over more revisions or workloads outgrows the 15-second cell deadline, and `--detach` returns a job ID at once."),
     dict(n="20-hot-pcs", part=7, title="The hottest instructions of one function", max_items=5,
@@ -164,7 +165,7 @@ EX = [
          ask="How does one function's tape change through the backend's transforms, and how many register homes does the planner assign?",
          notice="`observeTape(name, phase, code)` receives a copy of each function's tape after each phase, and `observePlan(name, plan)` receives the operand-location plan. `version` nearly doubles `typedRayInShadow` (331 to 605 cells), because it adds a guarded fast copy of the loop. The planner scores 41 locations and gives 21 of them a register home. The callbacks are read-only views and do not change the image."),
     dict(n="22-board-evidence", part=8, title="Score a board run from the repository",
-         run='trace-repl eval --session "$sid" --arg board=\'"ttmp/2026/11/21/PICOCALC-RAY-PARITY--make-typed-compiler-optimizations-cumulative-and-close-the-ray-tracer-s-gap-to-c/various/92-board-reuse"\' < tools/trace-repl/examples/22-board-evidence.js',
+         run='trace-repl eval --session "$sid" --arg board=\'"ttmp/2026/11/21/PICOCALC-RAY-PARITY--make-typed-compiler-optimizations-cumulative-and-close-the-ray-tracer-s-gap-to-c/various/92-board-reuse"\' < examples/picocalc/22-board-evidence.js',
          ask="Did the candidate image beat the control on the ESP32-P4, block by block?",
          notice="The rows come from `repo.read`, so nothing is pasted into the cell, and the record of the run is the file in the repository. `stats.paired` pairs control and candidate by `block` and refuses unmatched or duplicate blocks. In RAY-PARITY run 15, the candidate saved a median 1.59% per block and won all six blocks. The C renderer took 7,733 µs."),
     dict(n="23-files-at-revisions", part=8, title="Files now and at a commit", max_items=15,
@@ -200,24 +201,26 @@ ShowPerDefault: true
 SectionType: Example
 ---
 
-This page walks through the 25 scripts in `tools/trace-repl/examples/`. Each one answers one concrete question about the ray tracer's compiled code. The page shows the script verbatim, the output it produced against the `PICOCALC-ROW-IR` capture, and what to notice in that output. Read the scripts in order to learn the API by use. Or jump to the part you need, and copy a script as the starting point for your own question.
+This page walks through the 25 scripts in `examples/picocalc/`, written for the capture trace-repl was first built on (the PicoCalc ray tracer's `row` function, `PICOCALC-ROW-IR` in the ds-js-os repository). For a capture of your own, start with `trace-repl help trace-repl-capture`, whose examples are in `examples/capture/`. Each script here answers one concrete question about the ray tracer's compiled code. The page shows the script verbatim, the output it produced against the `PICOCALC-ROW-IR` capture, and what to notice in that output. Read the scripts in order to learn the API by use. Or jump to the part you need, and copy a script as the starting point for your own question.
 
 Every script follows two conventions that make it safe to send repeatedly to the same session:
 
 - **The script is one expression, `(() => { ... })()`.** Its locals vanish when it returns, so sending it a second time does not collide with the bindings of the first.
 - **Parameters come from `args`.** Defaults apply when an argument is absent, and the comment at the top shows the `--arg` form. Because `args` is fresh in every cell, a script never sees another script's values.
 
-Open a session and send one script on stdin:
+Start the service on that capture with the PicoCalc plugin and the ds-js-os checkout as its repository (scripts 17 to 25 need both), then open a session and send one script on stdin:
 
 ```sh
+ds=~/code/wesen/2026-10-20--ds-js-os
+trace-repl serve --picocalc --repo "$ds" --archive "$ds"/ttmp/2026/11/21/PICOCALC-ROW-IR--trace-the-ray-row-through-gcc-and-llvm-optimization-passes &
 sid=$(trace-repl open)
-trace-repl eval --session "$sid" < tools/trace-repl/examples/05-static-metric.js
+trace-repl eval --session "$sid" < examples/picocalc/05-static-metric.js
 ```
 
 `run-all.sh` runs every script in one new session and prints `ok` or `FAIL` per script. It passes its arguments to `open`, `eval` and `close`, and it reads the binary from `TRACE_REPL`:
 
 ```sh
-TRACE_REPL=~/bin/trace-repl tools/trace-repl/examples/run-all.sh --addr 127.0.0.1:3791
+TRACE_REPL=~/bin/trace-repl examples/picocalc/run-all.sh --addr 127.0.0.1:3791
 ```
 
 Scripts 01 to 16 need only the archive. Scripts 17 to 25 also read the service's repository, which by default is the checkout the service was started in. Script 24 writes the record `example-opening-frame` into the service's results directory. None of them needs a device or SIMD study.
@@ -268,6 +271,6 @@ Most new questions are an edit of one of these scripts. A few habits keep a new 
 - `trace-repl help trace-repl-js-api`: every method these scripts call, with arguments and result shapes.
 - `trace-repl help trace-repl-cli-and-http`: `eval`, `--arg`, `--job` and the HTTP protocol.
 """)
-dest = os.path.join(repo, "tools/trace-repl/doc/02-trace-repl-query-examples.md")
+dest = os.path.join(repo, "pkg/doc/02-trace-repl-query-examples.md")
 open(dest, "w").write("".join(out))
 print(dest, sum(len(x) for x in out))

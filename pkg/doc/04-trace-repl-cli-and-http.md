@@ -1,13 +1,18 @@
 ---
 Title: "Trace REPL Commands, Flags and HTTP Protocol"
 Slug: "trace-repl-cli-and-http"
-Short: "The trace-repl subcommands and their flags, logging, service limits, exit statuses and every HTTP route of the session protocol."
+Short: "The trace-repl subcommands and their flags (capture, the offline queries, serve and its clients), logging, service limits, exit statuses and every HTTP route of the session protocol."
 Topics:
 - trace-repl
 - cli
 - http
 - api-reference
 Commands:
+- capture
+- functions
+- passes
+- remarks
+- compare
 - serve
 - open
 - eval
@@ -19,6 +24,7 @@ Commands:
 Flags:
 - addr
 - archive
+- picocalc
 - device-study
 - simd-study
 - repo
@@ -44,12 +50,17 @@ ShowPerDefault: true
 SectionType: GeneralTopic
 ---
 
-`trace-repl` has one server command, `serve`, and seven client commands that speak its HTTP protocol. This page lists them with their flags and output, then the service's limits, and then the protocol itself. You need the protocol only if you write your own client, for example a Python loader that opens a session and checks example queries. For what to do with a session once it is open, read `trace-repl help trace-repl-user-guide`.
+`trace-repl` has three kinds of commands. `capture` writes a capture of an LLVM run. `functions`, `passes`, `remarks` and `compare` answer questions about a capture directly from the shell. `serve` opens a capture for JavaScript sessions, and seven client commands speak its HTTP protocol. This page lists them with their flags and output, then the service's limits, and then the protocol itself. `capture` and the four offline queries are described with examples in `trace-repl help trace-repl-capture`; this page lists only their flags. You need the protocol only if you write your own client, for example a Python loader that opens a session and checks example queries. For what to do with a session once it is open, read `trace-repl help trace-repl-user-guide`.
 
 ## Commands
 
 | Command | What it does | Output |
 | --- | --- | --- |
+| `capture` | Compiles C files or LLVM modules for each target and level with every pass printing, and writes a verified capture directory. | One row per variant (Glazed: `--format`, `--output-fields`). |
+| `functions` | Lists the functions a capture printed, per variant and phase. | Rows. |
+| `passes` | What each pass did to one function: size after the pass and deltas. `--by-pass` sums per pass. | Rows. |
+| `remarks` | The optimization remarks of a capture, filtered, or counted with `--summary`. | Rows. |
+| `compare` | One function in two variants or two captures, pass by pass, or remark counts with `--remarks`. | Rows. |
 | `serve` | Opens and verifies the evidence, then serves sessions until interrupted. | Log lines on stderr, ending with `trace REPL ready` and the address. |
 | `open` | Allocates a session. | The session ID on one line. |
 | `eval` | Evaluates one cell from `--code` or stdin, or submits it as a job with `--job`. | The JSON response on one line. With `--job --detach`, the job ID. |
@@ -60,19 +71,65 @@ SectionType: GeneralTopic
 | `info` | Prints what a running service mounted: archive, studies, repository, sessions and limits. | Indented JSON. |
 | `help [slug]` | Shows command help or a help page, such as `trace-repl help trace-repl-js-api`. `help --ui` opens the interactive help browser. | Rendered Markdown. |
 
+The five capture commands are Glazed commands: `--format table|json|jsonl|csv|tsv|yaml`, `--output-fields a,b` and `--max-output-rows N` shape their rows.
+
 Every command exits with status 0 on success and 1 on failure, printing the error on stderr. `eval` also exits with 1 when the cell itself failed (`{"ok": false}`), after printing the response on stdout. A script can therefore check the exit status and still read the error message.
 
 ## Flags
+
+### capture
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `INPUT...` | required | C or C++ sources (clang chooses the language by extension), or `.ll` or `.bc` modules. Several inputs are linked into one module. |
+| `-o, --output` | required | The capture directory to create. |
+| `--force` | `false` | Replace an existing capture in `--output`. |
+| `--name`, `--title` | the output directory's name | Recorded in the manifest and shown by `info` and `a.manifest()`. |
+| `-f, --function` | all functions | Functions to print, repeatable or comma-separated (`-filter-print-funcs`). Also filters the stored remarks. |
+| `-O, --level` | `O2` | `O1`, `O2`, `O3`, `Os`, `Oz`, repeatable. |
+| `-t, --target` | `x86_64` | `x86_64`, `wasm32`, `riscv32` (`rv32imafc`, `ilp32f`) or a target triple, repeatable. |
+| `--cflags` | none | Front-end flags, split like a shell command line. |
+| `--target-cflags` | none | `TARGET=FLAGS`, repeatable: front-end flags for one target only. |
+| `--print` | `after-all` | opt's print mode: `after-all` or `changed` (`-print-changed=quiet`). llc always prints after every pass. |
+| `--module-scope` | `false` | `-print-module-scope`: loop passes print whole functions. opt ignores `--function` then. |
+| `--debug-pass-manager` | `true` | Record the pass manager's log of passes and analyses. |
+| `--backend` | `true` | Also run llc with every machine pass printing. |
+| `--remarks` | `true` | Record optimization remarks of opt and llc. |
+| `--all-remarks` | `false` | Keep the remarks of every function, not only `--function`'s. |
+| `--debug-lines` | `false` | Compile with `-gline-tables-only` so remarks and IR carry source lines. |
+| `--variant` | `<target>-<level>` | The variant's name, when one target and one level are captured. |
+| `--clang`, `--opt`, `--llc`, `--llvm-link`, `--llvm-dis` | `clang-18`, `opt-18`, ... | Tool binaries. |
+| `-j, --jobs` | `1` | Variants captured in parallel. |
+| `--keep-work` | `false` | Keep the uncompressed tool outputs under `OUTPUT/work`. |
+| `--quiet` | `false` | Log only warnings and errors while capturing. |
+
+### functions, passes, remarks, compare
+
+| Flag | Commands | Description |
+| --- | --- | --- |
+| `-a, --archive` | all (required) | A capture directory (or its `manifest.json`), or a PicoCalc ticket. |
+| `--variant` | `functions`, `passes`, `remarks` | Variants to report, repeatable. Default: all of them, each row naming its variant. |
+| `--phase` | `functions`, `passes`, `remarks`, `compare` | `middle` (opt) or `backend` (llc). Default `middle`; `remarks` defaults to both. |
+| `-f, --function` | `passes`, `remarks`, `compare` | The function. Defaults to the capture's only printed function. |
+| `--all` | `passes`, `compare` | Also list passes that ran without changing the function. |
+| `--by-pass` | `passes` | One row per pass: runs, changed runs, `mixed` runs (see `alsoLoopPasses`), summed deltas, ordinals. |
+| `--kind`, `--pass`, `--name` | `remarks` | Keep remarks of this kind (`passed`, `missed`, `analysis`), remark pass (`inline`, `loop-vectorize`) or name. |
+| `--summary` | `remarks` | Count by kind, pass and name instead of listing. |
+| `--left`, `--right` | `compare` (required) | The two variants. |
+| `--right-archive` | `compare` | Take the right variant from another capture (before and after a source change). |
+| `--right-function` | `compare` | The function on the right, when its name differs. |
+| `--remarks` | `compare` | Compare remark counts instead of passes. |
 
 ### serve
 
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--addr` | `127.0.0.1:3791` | Loopback `host:port` to listen on. A non-loopback address is refused. |
-| `--archive` | required | The `PICOCALC-ROW-IR` ticket directory, or another archive in its format. Every stream is inflated and checked against its manifest digest before the service listens. |
-| `--device-study` | none | A `PICOCALC-PIE-LOOPS` ticket directory with measured ESP32-P4 trials, which enables `hardware.*`. |
-| `--simd-study` | none | One `p4-simd-evidence-v1` JSON file, which enables `simd.*`. The service verifies its image digests, ranges, PCs and step sums before listening. |
-| `--repo` | the git work tree containing the current directory | The repository that `repo.*` and `compiler.at` read. |
+| `--archive` | required | A capture directory written by `capture` (or its `manifest.json`), or a `PICOCALC-ROW-IR` ticket directory. Every stream is inflated and checked against its manifest digest before the service listens. |
+| `--picocalc` | `false` | Install the PicoCalc workbench plugin in every session: `compiler.*`, `rv32.*`, and `hardware.*` and `simd.*` when their studies are given. Needs `--repo` to be a ds-js-os checkout. |
+| `--device-study` | none | PicoCalc plugin (implies `--picocalc`): a `PICOCALC-PIE-LOOPS` ticket directory with measured ESP32-P4 trials, which enables `hardware.*`. |
+| `--simd-study` | none | PicoCalc plugin (implies `--picocalc`): one `p4-simd-evidence-v1` JSON file, which enables `simd.*`. The service verifies its image digests, ranges, PCs and step sums before listening. |
+| `--repo` | the git work tree containing the current directory, or the directory itself | The repository that `repo.*` (and the plugin's `compiler.at`) read. |
 | `--mount` | none | `NAME=PATH`, repeatable. One more read-only file, digested at startup and bound as `mounts.NAME`. |
 | `--results` | the user cache directory's `picocalc-trace-repl/results` | Where `results.save` writes. |
 | `--max-job` | `10m` | The longest deadline a job may have, as a Go duration. |
@@ -195,7 +252,8 @@ finally:
 
 | Problem | Cause | Solution |
 | --- | --- | --- |
-| `serve` exits with `verify evidence archive` | A stream does not match its manifest digest or index header. | The capture is damaged or incomplete. Restore the ticket directory from git; do not serve it. |
+| `serve` exits with `verify evidence archive` | A stream does not match its manifest digest or index header. | The capture is damaged or incomplete. Capture it again (or restore the ticket directory from git); do not serve it. |
+| `ReferenceError: compiler is not defined` in a cell | The PicoCalc plugin is not installed. | Start `serve --picocalc --repo DS_JS_OS_CHECKOUT`. A plain capture has no compiler workbench. |
 | `serve` refuses `--addr 0.0.0.0:3791` | Only loopback addresses are allowed. | Use `127.0.0.1:PORT`, and use an SSH tunnel for remote access. |
 | `listen: listen tcp 127.0.0.1:3791: bind: address already in use` | Another service owns the port. | `trace-repl info` shows what it serves. Pick another `--addr` and pass it to every client command. |
 | `eval` prints a response and exits 1 | The cell failed. | Read `error` in the response; the session is still usable. |
@@ -206,6 +264,7 @@ finally:
 
 ## See Also
 
+- `trace-repl help trace-repl-capture`: capturing a run and the offline queries, with examples.
 - `trace-repl help trace-repl-user-guide`: sessions, cells, jobs and results in context.
 - `trace-repl help trace-repl-js-api`: what a cell can call.
 - `trace-repl help trace-repl-query-examples`: scripts to send with `eval`.

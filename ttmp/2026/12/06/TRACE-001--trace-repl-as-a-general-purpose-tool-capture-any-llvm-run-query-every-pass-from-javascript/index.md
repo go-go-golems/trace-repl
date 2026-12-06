@@ -11,7 +11,7 @@ Intent: long-term
 Owners: []
 RelatedFiles: []
 ExternalSources: []
-Summary: ""
+Summary: "trace-repl, moved to its own repository, captures any C file or LLVM module with every opt and llc pass printing and its remarks, and answers per-pass questions from the shell or JavaScript sessions; PicoCalc globals are a plugin."
 LastUpdated: 2026-12-06T15:53:29.449737282-05:00
 WhatFor: ""
 WhenToUse: ""
@@ -21,7 +21,15 @@ WhenToUse: ""
 
 ## Overview
 
-<!-- Provide a brief overview of the ticket, its goals, and current status -->
+Done, apart from the follow-ups at the end of tasks.md. `trace-repl capture` writes a verified `trace-repl-capture/v1` directory. It compiles C or takes `.ll`/`.bc`, for x86_64, wasm32 and riscv32, at O1 to Oz, and records opt and llc with every pass printing, the pass manager's log and the remarks. `functions`, `passes`, `remarks` and `compare` answer from the shell. `serve` opens a capture for JavaScript sessions (`fn.passes()`, `fn.remarks()`, `a.comparePasses()`). The PicoCalc globals are a plugin, enabled by `serve --picocalc`.
+
+- Start here: `trace-repl help trace-repl-capture`, and the repository README.
+- Design: [design/01-plugin-boundary-and-capture-format.md](./design/01-plugin-boundary-and-capture-format.md).
+- Diary: [log/01-diary-trace-repl-general-tool.md](./log/01-diary-trace-repl-general-tool.md). Step 6 has the sqlite3VdbeExec and JS_CallInternal measurements.
+- Scripts:
+  - 01: history import;
+  - 02: print-mode measurements;
+  - 03: big-function captures on uu.
 
 ## Key Links
 

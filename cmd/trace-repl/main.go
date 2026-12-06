@@ -159,6 +159,7 @@ func root() (*cobra.Command, error) {
 			// Glazed string lists are pflag StringSlices, which split and unquote
 			// their values as CSV and so break JSON such as {"a": 1, "b": 2}.
 			// A StringArray keeps every --arg value exactly as given.
+			//glazedclilint:ignore --arg values are JSON; a Glazed string list would split them on commas
 			evalArgs = sub.Flags().StringArray("arg", nil, "NAME=JSON: one parameter, visible to the cell or job as args.NAME "+
 				"(a fresh object per cell); repeat for more, e.g. --arg rev='\"worktree\"' --arg arms='{\"base\": {}}'")
 		}

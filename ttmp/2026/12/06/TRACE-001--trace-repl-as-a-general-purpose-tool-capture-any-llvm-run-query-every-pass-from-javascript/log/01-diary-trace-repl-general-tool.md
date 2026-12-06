@@ -409,3 +409,259 @@ Make go-go-goja's tree-sitter dependency optional so CGO_ENABLED=0 builds work.
 Plug-in decision (recorded in the design doc `design/01-plugin-boundary-and-capture-format.md`, Step 7): the PicoCalc
 code stays in this repository as one plugin package rather than moving back to ds-js-os, because its tests and the 25
 examples are the regression net of the query engine and would otherwise need a second module.
+
+## Step 6: The two huge functions CTK-014 needs, captured on uu.local
+
+I captured SQLite's `sqlite3VdbeExec` and QuickJS's `JS_CallInternal` for x86-64 and wasm32 at -O2 with the installed
+binary on uu, using script 03, and then queried the captures there. Both captures work end to end: capture, verify,
+`passes`, `compare`, `remarks` and `functions`. The first SQLite query showed that passes such as
+`RequireAnalysisPass` "changed" the function, which was wrong; Step 7 fixes the digest.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Measure capture size and time for a huge function; CTK-014 needs these two early.
+**Inferred user intent:** Prove the tool handles the functions the gap study is about, and hand those captures over.
+**Commit (code):** 5c33053 — "trace-repl capture, offline passes/remarks/compare, the JS pass and remark API, and a
+PicoCalc plugin boundary" (the binary that made the first two captures); the QuickJS capture used the Step 7 binary.
+
+### What I did
+- `. ~/ctk-uu/env; bash scripts/03-capture-big-functions.sh ~/trace-repl-work/big`, started with nohup on uu.
+  It ran `sqlite-vdbe` (after-all), `sqlite-vdbe-changed` (`--print changed`) and `quickjs-call`.
+- QuickJS failed (below). I added `ONLY=` and `QJS_CTK=` to script 03 and reran just that capture:
+  `ONLY=quickjs-call bash ./03-capture-big-functions.sh ~/trace-repl-work/big`.
+- Queried the captures on uu with `passes --by-pass`, `compare`, `remarks --summary` and `functions`.
+
+### What worked
+Results from script 03's `big.log` and `big2.log`, the `--format json` rows, and each manifest's steps. uu's load
+average was 22 to 26 throughout, so the times are indicative only.
+
+| Capture | Variant | middle dumps / bytes | backend dumps / bytes | remarks kept | stored | opt s | llc s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| sqlite-vdbe | x86_64-o2 | 1,880 / 208,782,397 | 269 / 157,865,752 | 20,821 | 56,480,529 | 233.9 | 214.2 |
+| sqlite-vdbe | wasm32-o2 | 1,830 / 205,001,148 | 238 / 124,782,518 | 20,807 | 51,719,960 | 221.8 | 178.7 |
+| sqlite-vdbe-changed | x86_64-o2 | 154 / 113,449,023 | 269 / 157,865,752 | 20,821 | 42,569,573 | 283.8 | 225.2 |
+| sqlite-vdbe-changed | wasm32-o2 | 146 / 110,325,915 | 238 / 124,782,518 | 20,807 | 37,997,727 | 221.7 | 194.6 |
+| quickjs-call | x86_64-o2 | 384 / 101,005,283 | 157 / 84,069,942 | 8,746 | 25,399,194 | 133.6 | 112.4 |
+| quickjs-call | wasm32-o2 | 1,588 / 220,909,443 | 190 / 114,096,181 | 19,528 | 43,849,750 | 268.8 | 127.8 |
+
+Whole runs (`/usr/bin/time -v`, both variants in parallel with `-j 2`):
+- `sqlite-vdbe`: wall 7:59.52, maxRSS 1,637,096 KiB, 104M on disk.
+- `sqlite-vdbe-changed`: wall 8:59.94, maxRSS 1,027,432 KiB, 77M.
+- `quickjs-call`: wall 6:55.02, maxRSS 886,252 KiB, 67M.
+
+The front end took 1.4 to 3.6 s. opt peaked at about 196 MB and llc at 372 MB (wasm32) or 163 MB (x86-64), so the
+largest process is trace-repl's own final verification.
+
+Remarks kept are the chosen function's, out of what opt wrote for the whole file: SQLite x86-64 middle 18,446 of
+298,318; QuickJS wasm32 middle 17,620 of 181,622.
+
+Queries on uu, against the 209 MB stream:
+- `passes --by-pass`: 5.57 s, 976 MB.
+- `passes` (per print): 6.67 s.
+- `compare` x86_64-o2 vs wasm32-o2: 11.60 s, 1.06 GB.
+- `functions -a sqlite-vdbe-changed`: 14.83 s.
+- `functions -a quickjs-call`: 21.21 s.
+- `compare -a quickjs-call`: 6.14 s.
+
+The two SQLite captures end at the same final function: `functions` reports 12,210 instructions and 2,032 blocks on
+x86-64, and 11,825 and 2,050 on wasm32, in both print modes. `compare` on SQLite shows LoopVectorizePass (+165),
+LoopLoadEliminationPass and SLPVectorizerPass acting on x86-64 only. On QuickJS, `JS_CallInternal` ends at 6,478
+instructions on x86-64 and 9,873 on wasm32, and is printed 103 and 189 times.
+
+### What didn't work
+- QuickJS with compiler-toolkit's headers from `~/ctk-uu/realworld`:
+  `quickjs.c:31:10: fatal error: 'sys/time.h' file not found`. That checkout's C library has only `sys/stat.h` and
+  `sys/types.h`; the `~/ctk-uu/quickjs` checkout also has `sys/time.h`, `ioctl.h` and `wait.h`. Script 03 now takes
+  QuickJS's headers from `QJS_CTK` (default `~/ctk-uu/quickjs`).
+- Script 03 as first written passed `-DCONFIG_VERSION=\"2026-06-04\"` inside `--cflags "..."`. capture's shell
+  splitting would have removed those quotes, so it now escapes them once more. The QuickJS front end then compiled.
+- `--print changed` did not make opt faster (283.8 s vs 233.9 s on x86-64, under load): opt prints the function
+  after every pass anyway to compare. Only the stream shrinks (1.8 times).
+- The first `passes --by-pass` showed `RequireAnalysisPass<...ShouldNotRunFunctionPassesAnalysis...>` 2/2 changed,
+  `InvalidateAnalysisPass` 1/1, `InferFunctionAttrsPass`, `LowerExpectIntrinsicPass`, `CalledValuePropagationPass`
+  and `CoroElidePass` (+6) as changing `sqlite3VdbeExec`. This is Step 7.
+
+### What I learned
+- On QuickJS the targets differ much more than on SQLite: wasm32 prints `JS_CallInternal` 1,588 times (most of them
+  loop fragments) against 384 on x86-64. CTK-014 should explain this. A plausible but unchecked cause is QuickJS's
+  32-bit value representation (NaN boxing on 32-bit pointers).
+- `--print changed` for llc is not wired: llc always prints after all passes.
+
+### What was tricky to build
+Starting the runs on uu without waiting on them through self-matching `pgrep`. The script writes `big.log` and
+`big2.log`, and I read those files.
+
+### What warrants a second pair of eyes
+`functions` reports `changedBy` 81 of 147 prints for SQLite x86-64 under after-all, and 75 of 77 under changed. The
+final functions agree, but the two counts are not expected to match, because of loop folding and module prints. I
+did not reconcile them pass by pass.
+
+### What should be done in the future
+- Wire `--print changed` to llc and check that `llvm-legacy-pm` headers parse under it.
+- Copy the three captures where CTK-014 can read them. They are on uu at `~/trace-repl-work/big/{sqlite-vdbe,
+  sqlite-vdbe-changed,quickjs-call}`, and they are not committed (third-party code, 67 to 104 MB).
+
+### Code review instructions
+`scripts/03-capture-big-functions.sh`; rerun one capture with `ONLY=quickjs-call` on uu after `. ~/ctk-uu/env`.
+
+### Technical details
+Source digests, from `sources.sha256`:
+- sqlite3.c 3.54.1: `0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52`
+- quickjs.c 2026-06-04: `a00762d2eee42316cecbc9c15efc4549b715ec500461845cd91b2a6c38190d08`
+
+## Step 7: What counts as a change: the printer's numbering, loop fragments, and `--module-scope`
+
+The spurious changes from Step 6 came from the IR printer, not from the passes. A module print numbers metadata and
+attribute groups module-wide (`!1234`, `#7`), while a function print numbers them from zero (`!5`, `#0`), so every
+switch between the two looked like a change. The body digest now renames `!N` and `#N` in order of first appearance.
+After that, the only spurious entry left on SQLite was `CoroElidePass` (+3, twice). It inherits the change of the
+`LICMPass` runs that printed only loop fragments before it. Such steps now name those loop passes, and `--module-scope`
+captures attribute them exactly.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** "What did each pass change" must not report printer artefacts as changes.
+**Inferred user intent:** Trustworthy per-pass attribution for the gap study.
+**Commit (code):** see Step 8 (committed together).
+
+### What I did
+- `summary.go`:
+  - `canonicalNumbers()` applies to IR lines before hashing.
+  - `PassStep.LoopPasses` and `PassStep.LoopEvents` collect loop-fragment prints (`isLoopFragment`: `; Preheader:` or
+    `; Loop:` and no `define`) between two whole prints.
+  - `PassTotal.Mixed` counts the changed runs that include loop passes.
+- CLI: `passes` has an `alsoLoopPasses` column; `--by-pass` has `mixed`.
+- JavaScript: `fn.passes()` rows have `loopPasses`. The `passes` help topic explains both.
+- `capture --module-scope` adds opt's `-print-module-scope`.
+- Tests: `TestBodyDigestIgnoresPrinterNumbering` (renumbered metadata keeps the digest; different sharing changes
+  it) and `TestLoopPassesFoldIntoTheNextPrint` (the fixture's ordinal 43, SimplifyCFGPass, lists LoopRotatePass and
+  LICMPass; SimplifyCFGPass totals are mixed).
+
+### What worked
+- On uu, after reinstalling, `passes --by-pass` on sqlite-vdbe no longer lists `RequireAnalysisPass`,
+  `InvalidateAnalysisPass`, `InferFunctionAttrsPass`, `LowerExpectIntrinsicPass` or `CalledValuePropagationPass`.
+  `CoroElidePass` is the one row left (`| CoroElidePass | 2 | 2 | 6 |`), and the per-print rows show
+  `| 803 | CoroElidePass | 12135 | 3 | 0 | LICMPass |` and the same at 1616.
+- With `--module-scope` on the fixture (laptop, not timed), `LoopRotatePass` shows +3 at ordinal 40 and the next
+  `SimplifyCFGPass` (43) shows -3, with no loop passes listed. Without it, ordinal 43 showed 0 net and listed
+  `LoopInstSimplifyPass,LoopSimplifyCFGPass,LICMPass,LoopRotatePass,SimpleLoopUnswitchPass`.
+- The fixture's pinned facts (SROA -19, LoopVectorize +29, 118/119 events) are unchanged.
+
+### What didn't work
+`opt-18 ... -print-module-scope -filter-print-funcs=sum_squares` printed 253 `define` lines for 117 dumps. That is the
+whole module each time: opt 18 ignores the function filter under module scope. So `--module-scope` is for small
+inputs only, and the help says so.
+
+### What I learned
+`GlobalOptPass` really does change `sum_squares`: the diff of the two prints shows `local_unnamed_addr` added and
+`call fastcc i32 @square`. It is a genuine change with no count delta, so it stays.
+
+### What was tricky to build
+Distinguishing a loop fragment from a print of another function with `-filter-print-funcs`: fragments have
+`; Preheader:` or `; Loop:` and never a `define` line.
+
+### What warrants a second pair of eyes
+- The canonical renaming is per function text. Two prints that differ only in which metadata node a load references,
+  but where the nodes have the same first-appearance order, hash the same. The test covers sharing (`!12 !12` vs
+  `!12 !13`), but not a swap of two distinct nodes' contents. The node contents are module-level and not part of the
+  function text anyway.
+- `isLoopFragment` relies on the new-PM printer's comments.
+
+### What should be done in the future
+A capture mode that runs `--module-scope` only for loop passes is not possible with opt flags. An alternative is to
+reconstruct the function by splicing loop fragments into the last whole print.
+
+### Code review instructions
+`pkg/tracearchive/summary.go` (`canonicalNumbers`, `functionTimeline`, `isLoopFragment`), `capture_test.go` (two new
+tests).
+
+### Technical details
+On uu, `passes --by-pass` on the SQLite capture took 5.57 s before and 5.79 s after the canonicalization.
+
+## Step 8: Documentation, examples, the design doc, lint
+
+This step turned the help pages and the README into documentation for a general tool. It added seven example scripts
+for a capture of your own, moved the 25 PicoCalc scripts to `examples/picocalc/`, and wrote the design doc on the
+plug-in boundary and the capture format.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Help pages, README and examples, with a quick start: capture a C file, serve it, ask
+what each pass changed in a function.
+**Inferred user intent:** Someone who has never seen the PicoCalc work can use the tool from its help.
+**Commit (code):** recorded in Step 9.
+
+### What I did
+- New help page `pkg/doc/05-trace-repl-capture.md` (slug `trace-repl-capture`):
+  - a quick start;
+  - every capture option;
+  - the huge-function measurements of Step 6;
+  - the shell queries and the JavaScript members;
+  - the format;
+  - the seven example scripts with outputs from the committed fixture;
+  - troubleshooting.
+- `doc_test.go` has the new slug and `TestCapturePageQuotesEveryScript`.
+- `04-trace-repl-cli-and-http.md`:
+  - the capture and offline query commands with their flags;
+  - `--picocalc`;
+  - `--archive` for a capture;
+  - the `compiler is not defined` row.
+- `03-trace-repl-js-api.md`:
+  - `fn.passes`, `passTotals`, `stats`, `remarks`;
+  - `run.remarks()` list, summary and plans, `run.describe`, `run.module`;
+  - `a.comparePasses`, `compareRemarks`, `manifest`;
+  - the globals table marks the PicoCalc ones as `serve --picocalc`.
+- `02-trace-repl-query-examples.md`: paths `examples/picocalc/`, and how to start the service with `--picocalc
+  --repo`.
+- `examples/capture/`: `sum.c`, seven scripts, and `run-all.sh` (captures `sum.c` unless given a capture, serves it on
+  a random port, runs the scripts).
+- `git mv examples/{NN-*.js,run-all.sh,gen-doc.py} examples/picocalc/`; fixed paths in `gen-doc.py` (repo root,
+  destination `pkg/doc/`) and `run-all.sh`.
+- README rewritten: install, quick start, large functions, the five pages, layout, development. The PicoCalc material
+  is kept under "The PicoCalc workbench", with `go run ./tools/trace-repl` replaced by `trace-repl` and the links into
+  ds-js-os replaced by paths.
+- Design doc `design/01-plugin-boundary-and-capture-format.md`, created with `docmgr doc add` and related to five
+  files.
+- The capture command's long help: `default<On>` and `<target>-<level>` in backticks, and examples indented four
+  spaces so they render as code.
+
+### What worked
+- `TRACE_REPL=$S/trace-repl examples/picocalc/run-all.sh --addr 127.0.0.1:3893` against `serve --picocalc --archive
+  <ds-js-os>/ttmp/.../PICOCALC-ROW-IR--... --repo <ds-js-os>`: 25 `ok`.
+- `examples/capture/run-all.sh pkg/tracearchive/testdata/capture-sum` with `SHOW=1`: 7 `ok`. The page quotes these
+  outputs, abridged where marked.
+- `TRACE_REPL_PICOCALC_ROOT=<ds-js-os> GOWORK=off go test -count=1 -p 4 ./...`: all packages ok (traceapi 69.6 s).
+- `GOWORK=off go vet ./...`, `make logcopter-check` and `make glazed-lint` (after the suppression below) pass.
+
+### What didn't work
+- Regenerating the PicoCalc examples page with `gen-doc.py` changed values that differ on every run:
+  `hostCompileMs`, the worktree digest, saved bytes, session id and `repoHead`. I reverted the regeneration and
+  changed only the paths and the start instructions by hand. The scripts' outputs otherwise matched.
+- `make glazed-lint`: `cmd/trace-repl/main.go:162:15: define CLI flags with cmds.WithFlags(fields.New(...)) instead
+  of raw Cobra/pflag/flag APIs`. This is the imported `eval --arg` StringArray, which must keep JSON with commas
+  intact. Added `//glazedclilint:ignore --arg values are JSON; a Glazed string list would split them on commas`.
+- `./.bin/golangci-lint run --concurrency 4 ./...`: 50 issues (errcheck 28, nonamedreturns 9, predeclared 6,
+  exhaustive 4, staticcheck 3). At 5c33053 there were already 49, many from the imported code (the template's strict
+  config). I did not fix them in this ticket.
+- I wrote "checked: same pass sequence" about clang and opt in the design doc before checking. I checked before
+  committing: `clang-18 -O2 -mllvm -print-pipeline-passes` and `opt-18 -passes='default<O2>' -print-pipeline-passes`
+  differ by clang's `declare-to-assign` and opt's final `verify`. The doc now says exactly that.
+
+### What I learned
+Glazed's help renderer drops `<...>` as HTML and reflows two-space-indented lines. Four spaces make a code block.
+
+### What was tricky to build
+Writing capture examples whose outputs are stable. They read the committed fixture, so the quoted outputs stay true.
+
+### What warrants a second pair of eyes
+The PicoCalc example page's quoted outputs are from the original ds-js-os run, not from this repository's binary.
+They matched except the run-specific fields listed above.
+
+### What should be done in the future
+Clean up the golangci-lint findings, then make `make lint` part of CI.
+
+### Code review instructions
+`trace-repl help trace-repl-capture`, `README.md`, `examples/capture/run-all.sh`, the design doc.
+
+### Technical details
+N/A

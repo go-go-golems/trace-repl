@@ -171,8 +171,8 @@ func newPassesCommand() *glazeCommand {
 with its size after the pass and the change from the previous print. --by-pass sums the
 runs of each pass instead.
 
-  trace-repl passes -a /tmp/vdbe --variant x86_64-o2 -f sqlite3VdbeExec
-  trace-repl passes -a /tmp/vdbe --variant wasm32-o2 --phase backend --by-pass`),
+    trace-repl passes -a /tmp/vdbe --variant x86_64-o2 -f sqlite3VdbeExec
+    trace-repl passes -a /tmp/vdbe --variant wasm32-o2 --phase backend --by-pass`),
 		cmds.WithFlags(archiveFlag(), fields.New("variant", fields.TypeStringList, fields.WithHelp("Variants (default all)")), phaseFlag(), functionFlag(),
 			fields.New("all", fields.TypeBool, fields.WithDefault(false), fields.WithHelp("Include passes that left the function unchanged")),
 			fields.New("by-pass", fields.TypeBool, fields.WithDefault(false), fields.WithHelp("One row per pass: runs, runs that changed the function, summed deltas"))),
@@ -206,7 +206,7 @@ runs of each pass instead.
 					if err := gp.AddRow(ctx, types.NewRow(types.MRP("variant", v), types.MRP("phase", s.Phase), types.MRP("pass", t.Pass),
 						types.MRP("runs", t.Runs), types.MRP("changed", t.Changed), types.MRP("dInstructions", t.Delta["instructions"]),
 						types.MRP("dBlocks", t.Delta["blocks"]), types.MRP("dCalls", t.Delta["calls"]), types.MRP("delta", formatDelta(t.Delta)),
-						types.MRP("ordinals", t.Ordinals))); err != nil {
+						types.MRP("mixed", t.Mixed), types.MRP("ordinals", t.Ordinals))); err != nil {
 						return err
 					}
 				}
@@ -227,6 +227,8 @@ runs of each pass instead.
 				row.Set("dBlocks", st.Delta["blocks"])
 				row.Set("dCalls", st.Delta["calls"])
 				row.Set("delta", formatDelta(st.Delta))
+				// Loop passes print fragments only; their changes show up here.
+				row.Set("alsoLoopPasses", strings.Join(st.LoopPasses, ","))
 				if err := gp.AddRow(ctx, row); err != nil {
 					return err
 				}
@@ -279,8 +281,8 @@ func newRemarksCommand() *glazeCommand {
 function, kind (passed, missed, analysis), remark pass (inline, loop-vectorize, licm, gvn,
 loop-unroll, slp-vectorizer, regalloc, ...) and name. --summary counts them instead.
 
-  trace-repl remarks -a /tmp/vdbe --variant x86_64-o2 --kind missed --pass loop-vectorize
-  trace-repl remarks -a /tmp/vdbe --summary`),
+    trace-repl remarks -a /tmp/vdbe --variant x86_64-o2 --kind missed --pass loop-vectorize
+    trace-repl remarks -a /tmp/vdbe --summary`),
 		cmds.WithFlags(archiveFlag(), fields.New("variant", fields.TypeStringList, fields.WithHelp("Variants (default all)")),
 			fields.New("phase", fields.TypeString, fields.WithHelp("middle or backend (default both)")),
 			fields.New("function", fields.TypeString, fields.WithShortFlag("f"), fields.WithHelp("Only remarks in this function")),
@@ -343,9 +345,9 @@ func newCompareCommand() *glazeCommand {
 for example before and after a source change. With --remarks, compares remark counts by kind,
 pass and name instead.
 
-  trace-repl compare -a /tmp/vdbe --left x86_64-o2 --right wasm32-o2 -f sqlite3VdbeExec
-  trace-repl compare -a /tmp/before --right-archive /tmp/after --left x86_64-o2 --right x86_64-o2
-  trace-repl compare -a /tmp/vdbe --left x86_64-o2 --right wasm32-o2 --remarks`),
+    trace-repl compare -a /tmp/vdbe --left x86_64-o2 --right wasm32-o2 -f sqlite3VdbeExec
+    trace-repl compare -a /tmp/before --right-archive /tmp/after --left x86_64-o2 --right x86_64-o2
+    trace-repl compare -a /tmp/vdbe --left x86_64-o2 --right wasm32-o2 --remarks`),
 		cmds.WithFlags(archiveFlag(),
 			fields.New("right-archive", fields.TypeString, fields.WithHelp("A second capture for the right side (default: --archive)")),
 			fields.New("left", fields.TypeString, fields.WithRequired(true), fields.WithHelp("Left variant")),

@@ -66,7 +66,11 @@ type Options struct {
 	// (x86_64, wasm32, riscv32) or triple, e.g. wasm32: -mbulk-memory.
 	TargetCFlags map[string][]string
 	// Print is PrintAfterAll or PrintChanged.
-	Print            string
+	Print string
+	// ModuleScope prints the whole module after every pass (-print-module-scope),
+	// so loop passes show whole functions instead of loop fragments. opt 18
+	// then ignores -filter-print-funcs: only for small inputs.
+	ModuleScope      bool
 	DebugPassManager bool
 	Backend          bool
 	Remarks          bool
@@ -734,6 +738,9 @@ func printFlags(o Options) []string {
 	}
 	if len(o.Functions) > 0 {
 		out = append(out, "-filter-print-funcs="+strings.Join(o.Functions, ","))
+	}
+	if o.ModuleScope {
+		out = append(out, "-print-module-scope")
 	}
 	return out
 }

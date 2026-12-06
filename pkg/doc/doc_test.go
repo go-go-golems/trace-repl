@@ -15,6 +15,7 @@ var pages = map[string]model.SectionType{
 	"trace-repl-query-examples": model.SectionExample,
 	"trace-repl-js-api":         model.SectionGeneralTopic,
 	"trace-repl-cli-and-http":   model.SectionGeneralTopic,
+	"trace-repl-capture":        model.SectionTutorial,
 }
 
 // Every page parses, keeps its slug and section type, and has a title and a short description.
@@ -57,7 +58,7 @@ func TestExamplesPageQuotesEveryScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scripts, err := filepath.Glob("../../examples/[0-9][0-9]-*.js")
+	scripts, err := filepath.Glob("../../examples/picocalc/[0-9][0-9]-*.js")
 	if err != nil || len(scripts) == 0 {
 		t.Fatalf("no example scripts found: %v", err)
 	}
@@ -69,6 +70,28 @@ func TestExamplesPageQuotesEveryScript(t *testing.T) {
 		quoted := "```js\n" + strings.TrimRight(string(body), "\n") + "\n```"
 		if !strings.Contains(string(page), quoted) {
 			t.Errorf("%s is not quoted verbatim in 02-trace-repl-query-examples.md; regenerate the page", filepath.Base(path))
+		}
+	}
+}
+
+// The capture page quotes every script of examples/capture verbatim.
+func TestCapturePageQuotesEveryScript(t *testing.T) {
+	page, err := docFS.ReadFile("05-trace-repl-capture.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scripts, err := filepath.Glob("../../examples/capture/[0-9][0-9]-*.js")
+	if err != nil || len(scripts) == 0 {
+		t.Fatalf("no example scripts found: %v", err)
+	}
+	for _, path := range scripts {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quoted := "```js\n" + strings.TrimRight(string(body), "\n") + "\n```"
+		if !strings.Contains(string(page), quoted) {
+			t.Errorf("%s is not quoted verbatim in 05-trace-repl-capture.md", filepath.Base(path))
 		}
 	}
 }
