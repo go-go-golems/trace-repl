@@ -11,7 +11,7 @@ work=$(mktemp -d)
 trap 'kill $server 2>/dev/null; rm -rf "$work"' EXIT
 capture=${1:-$work/capture}
 if [ -z "${1:-}" ]; then
-  (cd "$here" && "$bin" capture sum.c -f sum_squares -t x86_64 -t wasm32 -o "$capture" --quiet --output-fields variant) || exit 1
+  (cd "$here" && "$bin" capture sum.c -f sum_squares -t x86_64 -t wasm32 -o "$capture" --quiet > /dev/null) || exit 1
 fi
 addr=127.0.0.1:$((3900 + RANDOM % 90))
 "$bin" serve --addr "$addr" --archive "$capture" --repo "$here" --results "$work/results" > "$work/serve.log" 2>&1 &

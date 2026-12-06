@@ -589,7 +589,8 @@ plug-in boundary and the capture format.
 **Assistant interpretation:** Help pages, README and examples, with a quick start: capture a C file, serve it, ask
 what each pass changed in a function.
 **Inferred user intent:** Someone who has never seen the PicoCalc work can use the tool from its help.
-**Commit (code):** recorded in Step 9.
+**Commit (code):** 660b977 — "Per-pass changes ignore printer numbering and name loop-fragment passes; capture docs,
+examples and design doc" (also Step 7).
 
 ### What I did
 - New help page `pkg/doc/05-trace-repl-capture.md` (slug `trace-repl-capture`):
@@ -665,3 +666,32 @@ Clean up the golangci-lint findings, then make `make lint` part of CI.
 
 ### Technical details
 N/A
+
+## Step 9: Installed locally and on uu, pushed
+
+The final binary is installed in `~/go/bin` on the laptop and as a static build in `~/ctk-uu/bin` on uu, and main is
+pushed to both remotes.
+
+### Evidence and commits
+- `git push origin main` and `git push wesen main`: `5c33053..660b977  main -> main` on both.
+- `GOWORK=off go install ./cmd/trace-repl`; `command -v trace-repl` → `/home/manuel/go/bin/trace-repl`.
+  `trace-repl help trace-repl-capture` renders.
+- Static build (`CGO_ENABLED=1 go build -tags netgo,osusergo -ldflags '-linkmode external -extldflags "-static"'`,
+  one dlopen linker warning) copied by scp to `~/ctk-uu/bin/trace-repl`, SHA-256 prefix `7e398b3ffbef1248` on both
+  machines. `ssh manuel@uu.local '. ~/ctk-uu/env; command -v trace-repl; trace-repl --help'` prints
+  `/home/manuel/ctk-uu/bin/trace-repl` and the root help.
+- With the installed binary, `examples/capture/run-all.sh` (fresh capture of `sum.c`) prints 7 `ok`. `capture sum.c
+  -f sum_squares -t riscv32 -O Os` gives `riscv32-os`, 115 middle and 112 backend dumps, 8 remarks.
+- `run-all.sh` now discards the capture's table, which had appeared before the first `ok` line.
+
+### Noteworthy decisions or failures
+The three big captures stay on uu (`~/trace-repl-work/big/`) and are not committed: third-party code, 67 to 104 MB.
+
+### Remaining requirements and next action
+The open items are in tasks.md:
+- the golangci-lint findings;
+- llc under `--print changed`;
+- a CGO_ENABLED=0 build;
+- an archiver for another compiler.
+
+CTK-014 can read the captures on uu with `trace-repl passes|compare|remarks -a ~/trace-repl-work/big/<capture>`.
