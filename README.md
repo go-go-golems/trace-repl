@@ -1,4 +1,4 @@
-# XXX
+# trace-repl
 
 A go-go-golems Go binary project.
 
@@ -10,23 +10,23 @@ A go-go-golems Go binary project.
 
 ## Install
 
-Releases publish the `XXX` binary through the go-go-golems Homebrew tap:
+Releases publish the `trace-repl` binary through the go-go-golems Homebrew tap:
 
 ```bash
 brew tap go-go-golems/go-go-go
-brew install --cask XXX
+brew install --cask trace-repl
 ```
 
 Or install the current module directly:
 
 ```bash
-go install github.com/go-go-golems/XXX/cmd/XXX@latest
+go install github.com/go-go-golems/trace-repl/cmd/trace-repl@latest
 ```
 
 ## Quick start
 
 ```bash
-XXX --help
+trace-repl --help
 ```
 
 ## Development
@@ -49,7 +49,7 @@ GORELEASER_ARGS='--skip=sign --snapshot --clean' \
 ## Release safety
 
 Do not push a `v*` tag until Terraform has provisioned the generated
-repository's `release-XXX-builder` and `release-XXX-publisher` roles. The
+repository's `release-trace-repl-builder` and `release-trace-repl-publisher` roles. The
 release workflow intentionally uses GitHub OIDC and the shared publisher
 workflow instead of repository-stored publication secrets.
 

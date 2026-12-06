@@ -1,7 +1,7 @@
 .PHONY: all gifs lint lintmax golangci-lint-install glazed-lint-build glazed-lint test build build-bin fmt-check clean tidy docker-lint gosec govulncheck logcopter-generate logcopter-check goreleaser tag-major tag-minor tag-patch release bump-go-go-golems install
 
-BINARY ?= XXX
-MODULE ?= github.com/go-go-golems/XXX
+BINARY ?= trace-repl
+MODULE ?= github.com/go-go-golems/trace-repl
 CMD_DIR ?= ./cmd/$(BINARY)
 GO_PACKAGES ?= ./...
 LOGCOPTER_PACKAGES ?= ./cmd/... ./pkg/...
@@ -83,7 +83,7 @@ logcopter-generate:
 	GOWORK=off go generate ./...
 
 logcopter-check:
-	GOWORK=off go tool logcopter-gen -area-prefix go-go-golems.XXX -strip-prefix $(MODULE) -check $(LOGCOPTER_PACKAGES)
+	GOWORK=off go tool logcopter-gen -area-prefix go-go-golems.trace-repl -strip-prefix $(MODULE) -check $(LOGCOPTER_PACKAGES)
 
 goreleaser:
 	GOWORK=off goreleaser release $(GORELEASER_ARGS) $(GORELEASER_TARGET)

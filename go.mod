@@ -1,4 +1,4 @@
-module github.com/go-go-golems/XXX
+module github.com/go-go-golems/trace-repl
 
 go 1.26.6
 

@@ -2,7 +2,7 @@
 
 ## Build commands
 
-- Run the template CLI: `GOWORK=off go run ./cmd/XXX`.
+- Run the template CLI: `GOWORK=off go run ./cmd/trace-repl`.
 - Build: `make build`; build the distributable binary: `make build-bin`.
 - Test: `make test`; run one test: `GOWORK=off go test ./pkg/path -run TestName`.
 - Generate logging metadata: `make logcopter-generate`; verify it: `make logcopter-check`.
@@ -28,6 +28,6 @@ Use `GOWORK=off` for project-local Go commands. Use tmux for long-running server
 
 ## Release boundary
 
-A `v*` tag uses split Linux/macOS GoReleaser builds. Builders may read only a build license through `release-XXX-builder`; the final shared publisher uses `release-XXX-publisher`, caller-repository `GITHUB_TOKEN`, and a short-lived GitHub App token for the fixed Homebrew tap.
+A `v*` tag uses split Linux/macOS GoReleaser builds. Builders may read only a build license through `release-trace-repl-builder`; the final shared publisher uses `release-trace-repl-publisher`, caller-repository `GITHUB_TOKEN`, and a short-lived GitHub App token for the fixed Homebrew tap.
 
 Before enabling a generated repository's first tag release, add its immutable repository ID and exact workflow ref to Terraform's `release_publishers` allowlist, then apply a reviewed normal plan. Never add repository Action secrets for GoReleaser, Homebrew, Fury, signing keys, Vault tokens, or arbitrary Vault-path inputs.

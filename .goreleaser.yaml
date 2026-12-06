@@ -1,5 +1,5 @@
 version: 2
-project_name: XXX
+project_name: trace-repl
 
 before:
   hooks:
@@ -7,7 +7,7 @@ before:
     - go generate ./...
 
 builds:
-  - id: XXX-linux
+  - id: trace-repl-linux
     env:
       - CGO_ENABLED=1
       - CC_linux_amd64=gcc
@@ -16,15 +16,15 @@ builds:
       - CXX_linux_arm64=aarch64-linux-gnu-g++
       - 'CC={{ index .Env (print "CC_" .Os "_" .Arch) }}'
       - 'CXX={{ index .Env (print "CXX_" .Os "_" .Arch) }}'
-    main: ./cmd/XXX
-    binary: XXX
+    main: ./cmd/trace-repl
+    binary: trace-repl
     goos: [linux]
     goarch: [amd64, arm64]
-  - id: XXX-darwin
+  - id: trace-repl-darwin
     env:
       - CGO_ENABLED=1
-    main: ./cmd/XXX
-    binary: XXX
+    main: ./cmd/trace-repl
+    binary: trace-repl
     goos: [darwin]
     goarch: [amd64, arm64]
 
@@ -42,23 +42,23 @@ changelog:
       - '^test:'
 
 homebrew_casks:
-  - name: XXX
-    binaries: [XXX]
-    description: "XXX is a tool"
-    homepage: "https://github.com/go-go-golems/XXX"
+  - name: trace-repl
+    binaries: [trace-repl]
+    description: "trace-repl is a tool"
+    homepage: "https://github.com/go-go-golems/trace-repl"
     repository:
       owner: go-go-golems
       name: homebrew-go-go-go
       token: "{{ .Env.TAP_GITHUB_TOKEN }}"
     url:
-      verified: github.com/go-go-golems/XXX/
+      verified: github.com/go-go-golems/trace-repl/
 
 nfpms:
   - id: packages
     vendor: GO GO GOLEMS
-    homepage: https://github.com/go-go-golems/XXX
+    homepage: https://github.com/go-go-golems/trace-repl
     maintainer: Manuel Odendahl <wesen@ruinwesen.com>
-    description: XXX is a tool
+    description: trace-repl is a tool
     license: MIT
     formats: [deb, rpm]
     release: 1
