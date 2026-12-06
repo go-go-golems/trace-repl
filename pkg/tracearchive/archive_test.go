@@ -177,7 +177,7 @@ func TestIndexIntegrityAndInflatedByteAddressing(t *testing.T) {
 		}
 		sum := sha256.Sum256([]byte(raw))
 		spec := streamSpec{SHA256: hex.EncodeToString(sum[:]), RawBytes: len(raw), Dumps: 2}
-		items := []indexEntry{{0, "IR Dump After FirstPass on row"}, {len(first), "IR Dump After LastPass on row"}}
+		items := []indexEntry{{Offset: 0, Header: "IR Dump After FirstPass on row"}, {Offset: len(first), Header: "IR Dump After LastPass on row"}}
 		if edit != nil {
 			edit(&spec, items)
 		}

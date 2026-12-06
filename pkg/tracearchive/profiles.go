@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -17,7 +18,12 @@ import (
 func (a *Archive) loadProfile(name string) (*profile, error) {
 	p := a.profiles[name]
 	if p == nil {
-		return nil, errors.Errorf("unknown profile %q; available: execution, metrics, typed", name)
+		var names []string
+		for n := range a.profiles {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		return nil, errors.Errorf("unknown profile %q; available: %s", name, strings.Join(names, ", "))
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -105,8 +111,66 @@ func (a *Archive) InitialModule(variant string) (text, digest string, err error)
 		return "", "", errors.Wrap(err, "inflate initial LLVM module")
 	}
 	sum := sha256.Sum256(data)
+	got := hex.EncodeToString(sum[:])
+	if m.want != "" && got != m.want {
+		return "", "", errors.Errorf("initial module of %s: SHA-256 %s differs from the manifest's %s", variant, got, m.want)
+	}
 	m.text = string(data)
-	m.digest = hex.EncodeToString(sum[:])
+	m.digest = got
 	a.moduleLoads.Add(1)
 	return m.text, m.digest, nil
+}
+
+// Module returns one of a capture variant's modules ("initial", "final" or
+// "assembly"), inflated and checked against the manifest digest. It is read
+// on every call and not cached.
+func (a *Archive) Module(variant, kind string) (string, error) {
+	v := a.Variant(variant)
+	if v == nil {
+		return "", errors.Errorf("variant %q has no capture manifest modules; available variants: %s", variant, strings.Join(a.variants, ", "))
+	}
+	spec, ok := v.Modules[kind]
+	if !ok {
+		var kinds []string
+		for k := range v.Modules {
+			kinds = append(kinds, k)
+		}
+		sort.Strings(kinds)
+		return "", errors.Errorf("variant %s has no %q module; available: %s", variant, kind, strings.Join(kinds, ", "))
+	}
+	path, err := a.within(spec.Path)
+	if err != nil {
+		return "", err
+	}
+	data, err := readGzipChecked(path, spec.SHA256, spec.RawBytes)
+	if err != nil {
+		return "", errors.Wrapf(err, "%s module of %s", kind, variant)
+	}
+	return string(data), nil
+}
+
+// readGzipChecked inflates a gzip file and checks its length and SHA-256.
+func readGzipChecked(path, want string, rawBytes int) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	r, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, errors.Wrap(err, "open gzip stream")
+	}
+	defer r.Close()
+	data, err := io.ReadAll(io.LimitReader(r, int64(rawBytes)+1))
+	if err != nil {
+		return nil, errors.Wrap(err, "inflate")
+	}
+	if len(data) != rawBytes {
+		return nil, errors.Errorf("inflated length %d differs from manifest %d", len(data), rawBytes)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != strings.ToLower(want) {
+		return nil, errors.New("inflated SHA-256 differs from manifest")
+	}
+	return data, nil
 }

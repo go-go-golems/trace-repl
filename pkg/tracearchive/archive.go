@@ -1,5 +1,9 @@
-// Package tracearchive reads the indexed LLVM pass dumps and execution summaries
-// in a PicoCalc ROW-IR ticket. All query sessions can share one Archive.
+// Package tracearchive reads a capture: indexed compiler pass dumps (LLVM's
+// -print-after-all or -print-changed output of opt and llc, or another
+// compiler's dumps), the module given to the pipeline, optimization remarks and
+// optional execution summaries. It reads the format `trace-repl capture` writes
+// (manifest.json with format trace-repl-capture/v1) and the original PicoCalc
+// ROW-IR ticket layout. All query sessions can share one Archive.
 package tracearchive
 
 import (
@@ -38,6 +42,11 @@ type Event struct {
 	Pass    string `json:"pass"`
 	Header  string `json:"header"`
 	Ref     Ref    `json:"ref"`
+	// Omitted is set when the pass ran but printed nothing because it changed
+	// nothing (opt -print-changed: "... omitted because no change").
+	Omitted bool `json:"omitted,omitempty"`
+	// Function is the function a generic-dialect index entry names.
+	Function string `json:"indexFunction,omitempty"`
 }
 
 type streamSpec struct {
@@ -47,16 +56,19 @@ type streamSpec struct {
 }
 
 type indexEntry struct {
-	Offset int    `json:"offset"`
-	Header string `json:"header"`
+	Offset   int    `json:"offset"`
+	Header   string `json:"header"`
+	Pass     string `json:"pass,omitempty"`
+	Function string `json:"function,omitempty"`
 }
 
 type streamID struct{ variant, phase string }
 
 type stream struct {
-	path   string
-	spec   streamSpec
-	events []Event
+	path    string
+	dialect string
+	spec    streamSpec
+	events  []Event
 
 	mu      sync.Mutex
 	text    string   // immutable after successful inflation and verification
@@ -71,7 +83,9 @@ type profile struct {
 }
 
 type initialModule struct {
-	path         string
+	path string
+	// want is the manifest's digest of the uncompressed module, when it has one.
+	want         string
 	mu           sync.Mutex
 	text, digest string
 }
@@ -80,6 +94,11 @@ type Archive struct {
 	dir              string
 	label            Label
 	manifestSHA      string
+	manifestPath     string
+	format           string    // Format, or "picocalc-row-ir" for the original ticket layout
+	manifest         *Manifest // nil for the original layout
+	remarks          map[streamID]*remarkFile
+	summaries        sync.Map // summaryKey -> *summaryEntry
 	initialModules   map[string]*initialModule
 	moduleLoads      atomic.Uint64
 	streams          map[streamID]*stream
@@ -98,9 +117,41 @@ type Archive struct {
 // first Text call for each stream, or all at once by Verify. Until then, Events
 // and their Refs repeat what the index and manifest claim. No filesystem paths
 // come from query code.
+//
+// dir is a capture directory (manifest.json with format trace-repl-capture/v1),
+// the manifest.json itself, or a PicoCalc ROW-IR ticket directory.
 func Open(dir string) (*Archive, error) {
+	if st, err := os.Stat(dir); err == nil && !st.IsDir() && filepath.Base(dir) == "manifest.json" {
+		dir = filepath.Dir(dir)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err == nil {
+		return openCapture(dir)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "various", "llvm-pipeline", "manifest.json")); err == nil {
+		return openTicket(dir)
+	}
+	return nil, errors.Errorf("open archive %s: expected a capture (manifest.json, written by trace-repl capture) or a PicoCalc ROW-IR ticket (various/llvm-pipeline/manifest.json)", dir)
+}
+
+func newArchive(dir string, manifest []byte, manifestPath, format string) (*Archive, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, errors.Wrap(err, "resolve archive directory")
+	}
+	sum := sha256.Sum256(manifest)
+	return &Archive{dir: abs, manifestSHA: hex.EncodeToString(sum[:]), manifestPath: manifestPath, format: format,
+		streams: make(map[streamID]*stream), profiles: make(map[string]*profile), initialModules: make(map[string]*initialModule),
+		remarks: make(map[streamID]*remarkFile)}, nil
+}
+
+// openTicket reads the original layout: a docmgr ticket whose
+// various/llvm-pipeline holds <variant>-{middle,backend}.{log,index.json}.gz,
+// <variant>-raw.ll.gz and a manifest {variant: {phase: {sha256, rawBytes, dumps}}},
+// and whose various/passes holds the execution summaries.
+func openTicket(dir string) (*Archive, error) {
 	pipeline := filepath.Join(dir, "various", "llvm-pipeline")
-	manifest, err := os.ReadFile(filepath.Join(pipeline, "manifest.json"))
+	manifestPath := filepath.Join(pipeline, "manifest.json")
+	manifest, err := os.ReadFile(manifestPath)
 	if err != nil {
 		return nil, errors.Wrap(err, "open ROW-IR ticket: expected various/llvm-pipeline/manifest.json below the ticket root")
 	}
@@ -111,13 +162,11 @@ func Open(dir string) (*Archive, error) {
 	if len(specs) == 0 {
 		return nil, errors.New("stream manifest contains no variants")
 	}
-	abs, err := filepath.Abs(dir)
+	a, err := newArchive(dir, manifest, manifestPath, "picocalc-row-ir")
 	if err != nil {
-		return nil, errors.Wrap(err, "resolve archive directory")
+		return nil, err
 	}
-	sum := sha256.Sum256(manifest)
-	a := &Archive{dir: abs, label: readLabel(abs), manifestSHA: hex.EncodeToString(sum[:]),
-		streams: make(map[streamID]*stream), profiles: make(map[string]*profile), initialModules: make(map[string]*initialModule)}
+	a.label = readLabel(a.dir)
 	for variant, phases := range specs {
 		if !validVariant(variant) || len(phases) == 0 {
 			return nil, errors.Errorf("invalid manifest variant %q or empty phase list", variant)
@@ -129,7 +178,12 @@ func Open(dir string) (*Archive, error) {
 				return nil, errors.Errorf("unknown manifest phase %q for %s: expected middle or backend", phase, variant)
 			}
 			id := streamID{variant, phase}
-			s, err := openStream(pipeline, id, spec)
+			dialect := DialectLLVMNewPM
+			if phase == "backend" {
+				dialect = DialectLLVMLegacyPM
+			}
+			stem := filepath.Join(pipeline, variant+"-"+phase)
+			s, err := openStream(stem+".log.gz", stem+".index.json.gz", dialect, id, spec)
 			if err != nil {
 				return nil, errors.Wrapf(err, "open %s/%s", variant, phase)
 			}
@@ -137,18 +191,123 @@ func Open(dir string) (*Archive, error) {
 			a.order = append(a.order, id)
 		}
 	}
+	a.sortStreams()
+	for name, file := range map[string]string{"execution": "execution.json", "typed": "typed-counts.json", "metrics": "pass-metrics.json"} {
+		a.profiles[name] = &profile{path: filepath.Join(dir, "various", "passes", file)}
+	}
+	return a, nil
+}
+
+// openCapture reads the format trace-repl capture writes.
+func openCapture(dir string) (*Archive, error) {
+	manifestPath := filepath.Join(dir, "manifest.json")
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return nil, errors.Wrap(err, "read capture manifest")
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, errors.Wrap(err, "decode capture manifest")
+	}
+	if m.Format != Format {
+		return nil, errors.Errorf("capture manifest format %q: this trace-repl reads %q", m.Format, Format)
+	}
+	if len(m.Variants) == 0 {
+		return nil, errors.New("capture manifest contains no variants")
+	}
+	a, err := newArchive(dir, raw, manifestPath, Format)
+	if err != nil {
+		return nil, err
+	}
+	a.manifest = &m
+	name := m.Name
+	if name == "" {
+		name = filepath.Base(a.dir)
+	}
+	a.label = Label{Ticket: name, Title: m.Title, Dir: a.dir}
+	for variant, v := range m.Variants {
+		if !validName(variant) || v == nil || len(v.Streams) == 0 {
+			return nil, errors.Errorf("invalid capture variant %q: names use a-z, 0-9, '.', '_' and '-', and a variant needs at least one stream", variant)
+		}
+		a.variants = append(a.variants, variant)
+		initial, ok := v.Modules["initial"]
+		if !ok {
+			return nil, errors.Errorf("variant %s has no initial module", variant)
+		}
+		path, err := a.within(initial.Path)
+		if err != nil {
+			return nil, errors.Wrapf(err, "variant %s initial module", variant)
+		}
+		a.initialModules[variant] = &initialModule{path: path, want: strings.ToLower(initial.SHA256)}
+		for phase, sm := range v.Streams {
+			if !validName(phase) {
+				return nil, errors.Errorf("variant %s: invalid phase name %q", variant, phase)
+			}
+			switch sm.Dialect {
+			case DialectLLVMNewPM, DialectLLVMLegacyPM, DialectGeneric:
+			default:
+				return nil, errors.Errorf("variant %s phase %s: unknown dialect %q (expected %s, %s or %s)", variant, phase, sm.Dialect,
+					DialectLLVMNewPM, DialectLLVMLegacyPM, DialectGeneric)
+			}
+			logPath, err := a.within(sm.Path)
+			if err != nil {
+				return nil, errors.Wrapf(err, "%s/%s stream", variant, phase)
+			}
+			indexPath, err := a.within(sm.Index)
+			if err != nil {
+				return nil, errors.Wrapf(err, "%s/%s index", variant, phase)
+			}
+			id := streamID{variant, phase}
+			s, err := openStream(logPath, indexPath, sm.Dialect, id, streamSpec{SHA256: sm.SHA256, RawBytes: sm.RawBytes, Dumps: sm.Dumps})
+			if err != nil {
+				return nil, errors.Wrapf(err, "open %s/%s", variant, phase)
+			}
+			a.streams[id] = s
+			a.order = append(a.order, id)
+		}
+		for phase, spec := range v.Remarks {
+			path, err := a.within(spec.Path)
+			if err != nil {
+				return nil, errors.Wrapf(err, "%s/%s remarks", variant, phase)
+			}
+			a.remarks[streamID{variant, phase}] = &remarkFile{path: path, spec: spec}
+		}
+	}
+	a.sortStreams()
+	for name, spec := range m.Profiles {
+		path, err := a.within(spec.Path)
+		if err != nil {
+			return nil, errors.Wrapf(err, "profile %s", name)
+		}
+		a.profiles[name] = &profile{path: path}
+	}
+	return a, nil
+}
+
+// within resolves a manifest path below the capture directory.
+func (a *Archive) within(rel string) (string, error) {
+	if rel == "" || filepath.IsAbs(rel) {
+		return "", errors.Errorf("path %q must be relative to the capture", rel)
+	}
+	clean := filepath.Clean(filepath.FromSlash(rel))
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", errors.Errorf("path %q leaves the capture", rel)
+	}
+	return filepath.Join(a.dir, clean), nil
+}
+
+func (a *Archive) sortStreams() {
 	sort.Strings(a.variants)
 	sort.Slice(a.order, func(i, j int) bool {
 		left, right := a.order[i], a.order[j]
 		if left.variant != right.variant {
 			return left.variant < right.variant
 		}
-		return left.phase == "middle" && right.phase == "backend"
+		if ri, rj := phaseRank(left.phase), phaseRank(right.phase); ri != rj {
+			return ri < rj
+		}
+		return left.phase < right.phase
 	})
-	for name, file := range map[string]string{"execution": "execution.json", "typed": "typed-counts.json", "metrics": "pass-metrics.json"} {
-		a.profiles[name] = &profile{path: filepath.Join(dir, "various", "passes", file)}
-	}
-	return a, nil
 }
 
 func validVariant(s string) bool {
@@ -157,14 +316,13 @@ func validVariant(s string) bool {
 	}) < 0
 }
 
-func openStream(pipeline string, id streamID, spec streamSpec) (*stream, error) {
+func openStream(logPath, indexPath, dialect string, id streamID, spec streamSpec) (*stream, error) {
 	digest, err := hex.DecodeString(spec.SHA256)
-	if err != nil || len(digest) != sha256.Size || spec.RawBytes <= 0 || spec.Dumps <= 0 {
+	if err != nil || len(digest) != sha256.Size || spec.RawBytes < 0 || spec.Dumps < 0 {
 		return nil, errors.New("invalid sha256, rawBytes, or dumps in manifest")
 	}
 	spec.SHA256 = strings.ToLower(spec.SHA256)
-	stem := filepath.Join(pipeline, id.variant+"-"+id.phase)
-	compressed, err := os.Open(stem + ".index.json.gz")
+	compressed, err := os.Open(indexPath)
 	if err != nil {
 		return nil, errors.Wrap(err, "open index")
 	}
@@ -185,7 +343,7 @@ func openStream(pipeline string, id streamID, spec streamSpec) (*stream, error) 
 	if len(items) != spec.Dumps {
 		return nil, errors.Errorf("index has %d dumps, manifest says %d", len(items), spec.Dumps)
 	}
-	s := &stream{path: stem + ".log.gz", spec: spec, events: make([]Event, len(items))}
+	s := &stream{path: logPath, dialect: dialect, spec: spec, events: make([]Event, len(items))}
 	for i, item := range items {
 		end := spec.RawBytes
 		if i+1 < len(items) {
@@ -194,33 +352,46 @@ func openStream(pipeline string, id streamID, spec streamSpec) (*stream, error) 
 		if item.Offset < 0 || end <= item.Offset || end > spec.RawBytes {
 			return nil, errors.Errorf("index entry %d invalid byte range [%d,%d) for %d bytes", i, item.Offset, end, spec.RawBytes)
 		}
-		pass, err := parsePass(id.phase, item.Header)
+		pass, omitted, err := parsePass(dialect, item)
 		if err != nil {
 			return nil, errors.Wrapf(err, "index entry %d", i)
 		}
-		s.events[i] = Event{Variant: id.variant, Phase: id.phase, Ordinal: i, Pass: pass, Header: item.Header,
-			Ref: Ref{Variant: id.variant, Phase: id.phase, StreamSHA: spec.SHA256, Ordinal: i, Start: item.Offset, End: end}}
+		s.events[i] = Event{Variant: id.variant, Phase: id.phase, Ordinal: i, Pass: pass, Header: item.Header, Omitted: omitted,
+			Function: item.Function,
+			Ref:      Ref{Variant: id.variant, Phase: id.phase, StreamSHA: spec.SHA256, Ordinal: i, Start: item.Offset, End: end}}
 	}
 	return s, nil
 }
 
-func parsePass(phase, header string) (string, error) {
+// omittedSuffix ends the header of a pass that opt -print-changed did not print
+// because it changed nothing.
+const omittedSuffix = " omitted because no change"
+
+func parsePass(dialect string, item indexEntry) (pass string, omitted bool, err error) {
+	header := item.Header
+	if dialect == DialectGeneric {
+		if item.Pass == "" {
+			return "", false, errors.Errorf("generic index entry %q names no pass", header)
+		}
+		return item.Pass, false, nil
+	}
 	name, ok := strings.CutPrefix(header, "IR Dump After ")
 	if !ok {
-		return "", errors.Errorf("unrecognized pass header %q", header)
+		return "", false, errors.Errorf("unrecognized pass header %q", header)
 	}
-	if phase == "middle" {
+	if dialect == DialectLLVMNewPM {
+		name, omitted = strings.CutSuffix(name, omittedSuffix)
 		if pass, _, ok := strings.Cut(name, " on "); ok && pass != "" {
-			return pass, nil
+			return pass, omitted, nil
 		}
 	} else {
 		name = strings.TrimSuffix(name, " ***:")
 		left := strings.LastIndex(name, "(")
 		if left >= 0 && strings.HasSuffix(name, ")") && left+1 < len(name)-1 {
-			return name[left+1 : len(name)-1], nil
+			return name[left+1 : len(name)-1], false, nil
 		}
 	}
-	return "", errors.Errorf("unrecognized %s pass header %q", phase, header)
+	return "", false, errors.Errorf("unrecognized %s pass header %q", dialect, header)
 }
 
 // Events lists occurrences in stable variant, phase (middle before backend),
@@ -229,8 +400,8 @@ func (a *Archive) Events(variant, phase string) ([]Event, error) {
 	if variant != "" && !slices.Contains(a.variants, variant) {
 		return nil, errors.Errorf("unknown variant %q; available: %s", variant, strings.Join(a.variants, ", "))
 	}
-	if phase != "" && phase != "middle" && phase != "backend" {
-		return nil, errors.Errorf("unknown phase %q; available: middle, backend", phase)
+	if phase != "" && !a.hasPhase(phase) {
+		return nil, errors.Errorf("unknown phase %q; available: %s", phase, strings.Join(a.Phases(), ", "))
 	}
 	if variant != "" && phase != "" && a.streams[streamID{variant, phase}] == nil {
 		return nil, errors.Errorf("missing stream %s/%s", variant, phase)
@@ -252,7 +423,7 @@ func (a *Archive) Events(variant, phase string) ([]Event, error) {
 func (a *Archive) Text(variant, phase string, ordinal int) (string, error) {
 	s := a.streams[streamID{variant, phase}]
 	if s == nil {
-		return "", errors.Errorf("unknown stream %q/%q; choose a variant from %s and a phase from middle, backend", variant, phase, strings.Join(a.variants, ", "))
+		return "", errors.Errorf("unknown stream %q/%q; choose a variant from %s and a phase from %s", variant, phase, strings.Join(a.variants, ", "), strings.Join(a.Phases(), ", "))
 	}
 	if ordinal < 0 || ordinal >= len(s.events) {
 		return "", errors.Errorf("ordinal %d outside %s/%s: choose 0..%d", ordinal, variant, phase, len(s.events)-1)
@@ -324,11 +495,7 @@ func (s *stream) inflate() ([]byte, error) {
 			return nil, errors.Errorf("index entry %d does not begin at a line boundary", ref.Ordinal)
 		}
 		line, _, _ := bytes.Cut(data[ref.Start:ref.End], []byte("\n"))
-		// Match the original archiver's normalization. The machine printer
-		// sometimes terminates with " ***:"; that colon is part of the index.
-		header, ok := strings.CutPrefix(strings.TrimLeft(string(line), ";# "), "*** ")
-		header = strings.TrimSuffix(strings.TrimSuffix(header, "\r"), " ***")
-		if !ok || header != event.Header {
+		if header, ok := HeaderOf(s.dialect, string(line)); !ok || header != event.Header {
 			return nil, errors.Errorf("index header at ordinal %d differs from log at byte %d", ref.Ordinal, ref.Start)
 		}
 	}
@@ -343,4 +510,58 @@ func (a *Archive) Stats() map[string]interface{} {
 		"streamInflations": a.streamInflations.Load(), "inflatedBytes": a.inflatedBytes.Load(),
 		"moduleLoads": a.moduleLoads.Load(), "textReads": a.textReads.Load(), "profileReads": a.profileReads.Load(), "profileLoads": a.profileLoads.Load(),
 	}
+}
+
+// HeaderOf normalizes a dump's first line to its index header, as the
+// original archiver did: LLVM headers lose their leading "; ", "# " and
+// "*** " and their trailing " ***" (the machine printer's " ***:" keeps its
+// colon). A generic dialect's header is the line itself.
+func HeaderOf(dialect, line string) (string, bool) {
+	line = strings.TrimSuffix(line, "\r")
+	if dialect == DialectGeneric {
+		return line, line != ""
+	}
+	header, ok := strings.CutPrefix(strings.TrimLeft(line, ";# "), "*** ")
+	return strings.TrimSuffix(header, " ***"), ok
+}
+
+// Phases lists the phases of every stream, middle and backend first.
+func (a *Archive) Phases() []string {
+	var out []string
+	for _, id := range a.order {
+		if !slices.Contains(out, id.phase) {
+			out = append(out, id.phase)
+		}
+	}
+	sortPhases(out)
+	return out
+}
+
+func (a *Archive) hasPhase(phase string) bool {
+	for _, id := range a.order {
+		if id.phase == phase {
+			return true
+		}
+	}
+	return false
+}
+
+// Variants lists the variant names, sorted.
+func (a *Archive) Variants() []string { return slices.Clone(a.variants) }
+
+// Format is Format for a capture, or "picocalc-row-ir" for the original
+// ticket layout.
+func (a *Archive) Format() string { return a.format }
+
+// Manifest is the capture's manifest, or nil for the original ticket layout.
+// Callers must not modify it.
+func (a *Archive) Manifest() *Manifest { return a.manifest }
+
+// Variant describes one variant from the capture manifest (nil for the
+// original ticket layout). Callers must not modify it.
+func (a *Archive) Variant(name string) *VariantManifest {
+	if a.manifest == nil {
+		return nil
+	}
+	return a.manifest.Variants[name]
 }
