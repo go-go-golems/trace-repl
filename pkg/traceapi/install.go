@@ -77,6 +77,56 @@ func Install(vm *goja.Runtime, archive *tracearchive.Archive) error {
 			label := archive.Label()
 			return copyJSON(map[string]any{"ticket": label.Ticket, "title": label.Title, "name": label.String()}, nil)
 		},
+		"timeline": func(variant, phase, function string) goja.Value {
+			return copyJSON(archive.FunctionTimeline(variant, phase, function))
+		},
+		"passTotals": func(variant, phase, function string) goja.Value {
+			steps, err := archive.FunctionTimeline(variant, phase, function)
+			if err != nil {
+				return copyJSON(nil, err)
+			}
+			return copyJSON(tracearchive.TotalsByPass(steps), nil)
+		},
+		"comparePasses": func(left, right, phase, leftFn, rightFn string) goja.Value {
+			l, err := archive.FunctionTimeline(left, phase, leftFn)
+			if err != nil {
+				return copyJSON(nil, err)
+			}
+			r, err := archive.FunctionTimeline(right, phase, rightFn)
+			if err != nil {
+				return copyJSON(nil, err)
+			}
+			return copyJSON(tracearchive.ComparePasses(l, r), nil)
+		},
+		"remarkPhases": func(variant string) goja.Value {
+			phases := archive.RemarkPhases(variant)
+			if phases == nil {
+				phases = []string{}
+			}
+			return copyJSON(phases, nil)
+		},
+		"remarks": func(variant, phase string, filter map[string]any) goja.Value {
+			str := func(k string) string { v, _ := filter[k].(string); return v }
+			return copyJSON(archive.Remarks(variant, phase, tracearchive.RemarkFilter{Function: str("function"), Kind: str("kind"), Pass: str("pass"), Name: str("name")}))
+		},
+		"variantInfo": func(variant string) goja.Value { return copyJSON(archive.Variant(variant), nil) },
+		"manifest": func() goja.Value {
+			return copyJSON(map[string]any{"format": archive.Format(), "manifest": archive.Manifest(), "dir": archive.Dir(), "phases": archive.Phases()}, nil)
+		},
+		"module": func(variant, kind string) goja.Value {
+			if kind == "initial" {
+				text, _, err := archive.InitialModule(variant)
+				if err != nil {
+					panic(vm.NewTypeError("%s", err.Error()))
+				}
+				return vm.ToValue(text)
+			}
+			text, err := archive.Module(variant, kind)
+			if err != nil {
+				panic(vm.NewTypeError("%s", err.Error()))
+			}
+			return vm.ToValue(text)
+		},
 	}
 	for name, method := range methods {
 		if err := bridge.Set(name, method); err != nil {

@@ -54,7 +54,7 @@ func TestServeWiresVerifiedEvidenceAndOptionalDevice(t *testing.T) {
 		}},
 	} {
 		ctx, cancel := context.WithCancel(context.Background())
-		service, err := newService(ctx, settings{Archive: archive, Repo: picocalc.Root(t), DeviceStudy: tc.device, SIMDStudy: tc.simd}, zerolog.Nop())
+		service, err := newService(ctx, settings{Archive: archive, Repo: picocalc.Root(t), PicoCalc: true, DeviceStudy: tc.device, SIMDStudy: tc.simd}, zerolog.Nop())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestInfoNamesTheMountedCapture(t *testing.T) {
 	if err := os.WriteFile(board, []byte(`[1,2,3]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	service, err := newService(ctx, settings{Archive: archive, Repo: picocalc.Root(t), DeviceStudy: evidenceRoot(t, "PICOCALC-PIE-LOOPS--*"), Mounts: []string{"board=" + board}}, zerolog.Nop())
+	service, err := newService(ctx, settings{Archive: archive, Repo: picocalc.Root(t), PicoCalc: true, DeviceStudy: evidenceRoot(t, "PICOCALC-PIE-LOOPS--*"), Mounts: []string{"board=" + board}}, zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}

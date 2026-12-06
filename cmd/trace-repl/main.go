@@ -28,6 +28,7 @@ type settings struct {
 	Archive     string   `glazed:"archive"`
 	DeviceStudy string   `glazed:"device-study"`
 	SIMDStudy   string   `glazed:"simd-study"`
+	PicoCalc    bool     `glazed:"picocalc"`
 	Repo        string   `glazed:"repo"`
 	Mounts      []string `glazed:"mount"`
 	Session     string   `glazed:"session"`
@@ -67,7 +68,7 @@ func root() (*cobra.Command, error) {
 	var evalArgs *[]string
 	root := &cobra.Command{
 		Use:           "trace-repl",
-		Short:         "Explore compiler traces in persistent JavaScript sessions",
+		Short:         "Capture LLVM pass dumps of any C file or module, and query every pass from JavaScript",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		// --log-level, --log-format, --log-file and the other logging flags are
@@ -88,10 +89,11 @@ func root() (*cobra.Command, error) {
 	}
 	addr := fields.New("addr", fields.TypeString, fields.WithDefault(defaultAddr), fields.WithHelp("Loopback host:port of the trace service"))
 	session := fields.New("session", fields.TypeString, fields.WithRequired(true), fields.WithHelp("ID printed by open"))
-	archive := fields.New("archive", fields.TypeString, fields.WithRequired(true), fields.WithHelp("Path to the PICOCALC-ROW-IR ticket directory"))
-	device := fields.New("device-study", fields.TypeString, fields.WithHelp("Optional PICOCALC-PIE-LOOPS ticket directory containing measured physical trials"))
-	simd := fields.New("simd-study", fields.TypeString, fields.WithHelp("Optional p4-simd-evidence-v1 JSON file of SIMD decisions, RV32 images and per-PC traces"))
-	repo := fields.New("repo", fields.TypeString, fields.WithHelp("Repository whose files repo.read/show/list and compiler.at may read (default: the git work tree containing the current directory)"))
+	archive := fields.New("archive", fields.TypeString, fields.WithRequired(true), fields.WithHelp("Capture directory written by trace-repl capture (or its manifest.json), or a PicoCalc ROW-IR ticket directory"))
+	device := fields.New("device-study", fields.TypeString, fields.WithHelp("PicoCalc plugin: a PICOCALC-PIE-LOOPS ticket directory containing measured physical trials"))
+	simd := fields.New("simd-study", fields.TypeString, fields.WithHelp("PicoCalc plugin: a p4-simd-evidence-v1 JSON file of SIMD decisions, RV32 images and per-PC traces"))
+	picocalcFlag := fields.New("picocalc", fields.TypeBool, fields.WithDefault(false), fields.WithHelp("Install the PicoCalc workbench plugin (compiler, rv32, hardware, simd) in every session; --device-study or --simd-study imply it"))
+	repo := fields.New("repo", fields.TypeString, fields.WithHelp("Repository whose files repo.read/show/list (and the PicoCalc plugin's compiler.at) may read (default: the git work tree containing the current directory, or the directory itself)"))
 	mount := fields.New("mount", fields.TypeStringList, fields.WithHelp("NAME=PATH: one more read-only file, digested at startup and bound as mounts.NAME; repeat for more"))
 	code := fields.New("code", fields.TypeString, fields.WithHelp("JavaScript cell; omit to read stdin"))
 	job := fields.New("job", fields.TypeBool, fields.WithDefault(false), fields.WithHelp("Run the code as a background job with its own deadline and wait for its result"))
@@ -106,7 +108,7 @@ func root() (*cobra.Command, error) {
 	maxJob := fields.New("max-job", fields.TypeString, fields.WithDefault("10m"), fields.WithHelp("Longest deadline a background job may have (Go duration, e.g. 10m)"))
 	defs := []*command{
 		{
-			cmds.NewCommandDescription("serve", cmds.WithShort("Open the captured archive and serve in-memory sessions"), cmds.WithFlags(addr, archive, device, simd, repo, mount, results, maxJob, idle)),
+			cmds.NewCommandDescription("serve", cmds.WithShort("Open the captured archive and serve in-memory sessions"), cmds.WithFlags(addr, archive, picocalcFlag, device, simd, repo, mount, results, maxJob, idle)),
 			serve,
 		},
 		{
@@ -143,6 +145,13 @@ func root() (*cobra.Command, error) {
 			cmds.NewCommandDescription("info", cmds.WithShort("Print what a running service mounted: archive, studies, sessions and limits"), cmds.WithFlags(addr)),
 			func(ctx context.Context, cfg settings) error { return client(ctx, cfg, "info") },
 		},
+	}
+	for _, glazed := range []cmds.Command{newCaptureCommand(), newFunctionsCommand(), newPassesCommand(), newRemarksCommand(), newCompareCommand()} {
+		sub, err := cli.BuildCobraCommandFromCommand(glazed)
+		if err != nil {
+			return nil, err
+		}
+		root.AddCommand(sub)
 	}
 	for _, def := range defs {
 		sub, err := cli.BuildCobraCommand(def)

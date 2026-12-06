@@ -1,19 +1,37 @@
   // query/80: help, capabilities, status, and the public surface (q, a, profiles) (one scope with the other files here; install.go joins them in file-name order)
   // ───────────────────────── help ─────────────────────────
+  function exampleVariant(i) {
+    try { const vs = index().variants; return vs[Math.min(i || 0, vs.length - 1)]; } catch (err) { return 'x86_64-o2'; }
+  }
+  function exampleFunction() {
+    try {
+      const m = hasBridge('variantInfo') ? callBridge('variantInfo', [exampleVariant()]) : null;
+      if (m && m.functions && m.functions.length) return m.functions[0];
+      const fs = knownFunctions(exampleVariant());
+      return fs.length ? fs[0] : 'f';
+    } catch (err) { return 'f'; }
+  }
   function liveList(fn) { try { return fn(); } catch (err) { return '(unavailable: ' + err.message.split('\n')[0] + ')'; } }
   const TOPICS = {
     index: () => [
       'q — compiler-evidence queries over ' + ARCHIVE_NAME + ' (release ' + VERSION + '). Globals: q, a (archive), profiles.',
+      'Variants: ' + liveList(() => index().variants.join(', ')) + '. Every object answers .help().',
+      'What each pass did to a function (host-computed, fast on huge functions), its remarks, and two variants side by side:',
+      '  f = a.variant("' + exampleVariant() + '").function("' + exampleFunction() + '")',
+      '  f.passes("middle")                 // [{ordinal, pass, changed, instructions, blocks, calls, delta}] for every pass that changed f',
+      '  f.passTotals("backend")            // per pass: runs, runs that changed f, summed deltas',
+      '  f.remarks({ kind: "missed" })      // optimization remarks: inlined, vectorized, unrolled, hoisted, missed and why',
+      '  a.comparePasses({ left: "' + exampleVariant() + '", right: "' + exampleVariant(1) + '", function: "' + exampleFunction() + '" })',
       'Plans are lazy; evaluate synchronously with q.run(plan) or plan.run(). Results are plain objects with status, unit and witnesses.',
       'Eager calls (….describe(), profiles.arms(), run.functions()) return values at once; q.run returns a describe() descriptor unchanged (q.help("plans")).',
       '  q.run(a.events().count())                                // all header records, with byStream',
-      '  run = a.variant("checked"); row = run.function("row"); middle = row.timeline("middle")',
-      '  q.run(run.events("middle").at(74).select("ordinal", "header", "ref"))',
-      '  hdr = q.ir.instructions().opcode("load").resultType("i32").pointer(row.argument(0)).count()',
-      '  q.run(hdr.at(middle.at(74).after))                         // static sites, with witnesses',
-      '  q.run(middle.measure(hdr).changes().where(c => c.status === "known" && c.delta < 0).first())',
-      '  q.run(profiles.arm("checked-gcc").region("row").workload("opening-160-rows").total("instructions"))',
-      'Topics: q.help("plans" | "events" | "timeline" | "states" | "metrics" | "changes" | "machine" | "profiles" | "compare" | "capabilities" | "params" | "results" | "errors" | "cache").',
+      '  run = a.variant("' + exampleVariant() + '"); fn = run.function("' + exampleFunction() + '"); middle = fn.timeline("middle")',
+      '  q.run(run.events("middle").at(6).select("ordinal", "header", "ref"))',
+      '  loads = q.ir.instructions().opcode("load").count()',
+      '  q.run(loads.at(middle.last().after))                     // static sites, with witnesses',
+      '  q.run(middle.measure(loads).changes().where(c => c.status === "known" && c.delta < 0).first())',
+      'Topics: q.help("passes" | "remarks" | "plans" | "events" | "timeline" | "states" | "metrics" | "changes" | "machine" | "profiles" | "compare" | "capabilities" | "params" | "results" | "errors" | "cache").',
+      'Examples in topics other than passes and remarks use the names of the PicoCalc ROW-IR capture (variant "checked", function "row").',
       'Every object answers .help(). Statuses: available · absent (module print lacks the function) · unavailable (capture lacks it) · unsupported (parser limit).',
       ...(root.compiler && typeof root.compiler.help === 'function'
         ? ['The Typed compiler at a git revision or the working tree, several side by side: compiler.help().'] : []),
@@ -23,10 +41,10 @@
         ? ['Medians, quantiles and paired block comparisons shared by every study: stats.help().'] : []),
       ...(root.simd && typeof root.simd.help === 'function'
         ? ['SIMD compiler decision ranges and guest PC counts: simd.help() (' + (root.simd.help().available ? 'study available' : 'no SIMD study mounted') + ').'] : []),
-      'Physical ESP32-P4 timings are a separate global, never mixed into profiles (guest instruction counts): ' + liveList(() => {
-        const hw = typeof root.hardware === 'object' && root.hardware && typeof root.hardware.help === 'function' ? root.hardware.help() : null;
-        return hw === null ? 'hardware is not installed in this session.' : hw.available ? 'hardware.help() (available in this session).' : 'hardware.help() reports them unavailable in this session (no device study).';
-      }),
+      ...(typeof root.hardware === 'object' && root.hardware && typeof root.hardware.help === 'function'
+        ? ['Physical ESP32-P4 timings are a separate global, never mixed into profiles (guest instruction counts): ' + liveList(() =>
+            root.hardware.help().available ? 'hardware.help() (available in this session).' : 'hardware.help() reports them unavailable in this session (no device study).')]
+        : []),
     ].join('\n'),
     events: () => [
       'Events = header records of print-after-all streams; one stream per (variant, phase); ordinals restart at 0 per stream.',
@@ -169,19 +187,45 @@
       '  q.run(profiles.arm("checked-llc-nolsr").describe())                // the descriptor, same as without q.run',
       '  q.run(profiles.arm("checked-llc-nolsr").total("instructions"))     // a total with unit, workload, contract and source',
     ].join('\n'),
+    passes: () => [
+      'Pass summaries are computed by the host from the verified streams, once per (variant, phase, function), and shared by all sessions.',
+      '  fn.passes(phase?, { all?, pass? })   // eager rows: ordinal, pass, changed, first, printed, instructions, blocks, calls, delta, ref',
+      '      default: only the first print and the passes that changed fn; { all: true } adds unchanged runs; { pass: "GVNPass" } one pass',
+      '  fn.passTotals(phase?)                // per pass: { pass, runs, changed, delta, ordinals } in order of first run',
+      '  fn.stats(phase, ordinal?)            // size of fn at the last print (or at/before ordinal): instructions, blocks, calls, opcodes, ...',
+      '  a.comparePasses({ left, right, function, phase?, rightFunction?, all? })   // per pass: left and right totals, only: left|right|both|neither',
+      '  a.compareRemarks({ left, right, function? })                              // remark counts by kind, pass and name',
+      '  run.describe()   // target, level, tools, the exact commands, their times; run.module("initial" | "final" | "assembly")',
+      'delta keys: instructions, blocks, calls, intrinsics, vector, lines, stackLoads, stackStores and op:<opcode> (IR opcode or MIR opcode).',
+      '"changed" compares the function\'s text with its previous print in the same stream (MIR slot indexes ignored). Loop-fragment prints are',
+      'left out. Under capture --print changed, only passes that changed something print; the others do not appear at all.',
+    ].join('\n'),
+    remarks: () => [
+      'Optimization remarks are what passes reported (opt and llc -pass-remarks-output): passed (inlined, vectorized, hoisted, ...), missed (and why),',
+      'analysis (costs, stack sizes, instruction mixes). Each row: { variant, phase, index, kind, pass, name, function, file, line, column, message, args }.',
+      '  run.remarks().list({ function?, kind?, pass?, name?, phase? })   // eager rows',
+      '  run.remarks().summary({ ... })                                  // counts by kind, pass, name',
+      '  q.run(run.remarks().forFunction("f"))   q.run(run.remarks().all({ kind: "missed" }))   // plans with status',
+      '  q.run(run.remarks().forEvent(fn.timeline("middle").where(e => e.pass === "LoopVectorizePass").first()))',
+      '      remarks carry no ordinal: forEvent returns the remarks of every run of that pass on that function',
+      '  fn.remarks({ kind: "missed", pass: "loop-vectorize" })',
+      'Remark passes: inline, loop-vectorize, slp-vectorizer, licm, gvn, loop-unroll, sroa, regalloc, prologepilog, asm-printer, ... Phases with remarks now: ' +
+        liveList(() => index().variants.map(v => v + ': ' + (remarkPhases(v).join('+') || 'none')).join(', ')) + '.',
+      'capture keeps the remarks of the --function functions (all with --all-remarks); compile with --debug-lines for source locations.',
+    ].join('\n'),
     cache: () => 'q.cache() → bounded session caches (texts, snapshots, values) with hits/misses/evictions. Keys use declarative plan parts only; lambdas never enter a key. q.cache({ clear: true }) empties them.',
   };
   const TOPIC_ALIASES = { event: 'events', archive: 'events', rows: 'events', select: 'events', run: 'timeline', function: 'timeline',
     timelines: 'timeline', state: 'states', excerpt: 'states', text: 'states', ir: 'metrics', metric: 'metrics', count: 'metrics',
     uses: 'metrics', change: 'changes', measure: 'changes', property: 'machine', backend: 'machine', profile: 'profiles',
     arms: 'profiles', arm: 'profiles', totals: 'profiles', typed: 'profiles', add: 'compare', bundle: 'compare', explain: 'compare',
-    percent: 'compare', unsupported: 'capabilities', missing: 'capabilities', remarks: 'capabilities', pc: 'capabilities',
+    percent: 'compare', unsupported: 'capabilities', missing: 'capabilities', remark: 'remarks', pass: 'passes', passTotals: 'passes', comparePasses: 'passes', pc: 'capabilities',
     joinPCs: 'capabilities', source: 'capabilities', sourceLocations: 'capabilities', param: 'params', bindings: 'params',
     result: 'results', shapes: 'results', error: 'errors', plan: 'plans', eager: 'plans', lazy: 'plans', describe: 'plans',
     materialized: 'plans', notAPlan: 'plans', alreadyMaterialized: 'plans', 'q.run': 'plans' };
   const KIND_TOPICS = { events: 'events', pick: 'events', event: 'events', ordinals: 'events', count: 'results', state: 'states', excerpt: 'states',
     text: 'states', measurement: 'metrics', measurements: 'changes', changes: 'changes', uses: 'metrics', total: 'profiles',
-    comparison: 'compare', endpoints: 'compare', sum: 'compare', bundle: 'compare', join: 'capabilities', remarks: 'capabilities',
+    comparison: 'compare', endpoints: 'compare', sum: 'compare', bundle: 'compare', join: 'capabilities', remarks: 'remarks',
     sourceLocations: 'capabilities', rows: 'events', archive: 'events', run: 'timeline', 'function': 'timeline' };
   function helpText(topic) {
     if (topic === undefined || topic === null || topic === '') return TOPICS.index();
@@ -203,7 +247,10 @@
       { capability: 'per-row samples', status: 'inspect', use: 'profiles.arm(name).describe().sampleKeys / .samples()' },
       { capability: 'PC samples and PC joins', status: 'unavailable', reason: 'missingPCSamples; no final image registered', use: 'q.joinPCs(…)' },
       { capability: 'source locations', status: 'unavailable unless the module has debug info', reason: 'missingDebugLocations', use: 'run.initialModule().sourceLocations({ function })' },
-      { capability: 'optimization remarks', status: 'unavailable', reason: 'missingRemarksArtifact', use: 'run.remarks().forEvent(e)' },
+      remarksAvailable()
+        ? { capability: 'optimization remarks', status: 'available', use: 'run.remarks().list({ kind: "missed" }), fn.remarks(), q.run(run.remarks().forEvent(e))' }
+        : { capability: 'optimization remarks', status: 'unavailable', reason: 'missingRemarksArtifact', use: 'run.remarks().forEvent(e)' },
+      { capability: 'per-pass function summaries (instructions, blocks, opcodes, changed)', status: hasBridge('timeline') ? 'available' : 'unavailable', use: 'fn.passes(phase), fn.passTotals(phase), a.comparePasses({...})' },
       { capability: 'fragments, params, explain, session pins', status: 'available', use: 'q.fragment, q.param, q.explain, q.session' },
     ];
   }
@@ -212,7 +259,7 @@
     return Object.keys(cache).map(k => cache[k].stats()).concat([{ name: 'resolvedScopes', entries: resolvedScopes.size }]);
   }
   function status() {
-    const methods = ['events', 'text', 'profile', 'stats', 'initialModule', 'profileSHA', 'renames'];
+    const methods = ['events', 'text', 'profile', 'stats', 'initialModule', 'profileSHA', 'renames', 'timeline', 'passTotals', 'comparePasses', 'remarks', 'remarkPhases', 'variantInfo', 'manifest', 'module'];
     return { version: VERSION, bridge: methods.filter(m => bridge && typeof bridge[m] === 'function'),
       archive: liveList(() => ({ variants: index().variants, streams: archive.streams() })), caches: cacheStats(), host: liveList(() => callBridge('stats', [])) };
   }

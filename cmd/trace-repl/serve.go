@@ -13,14 +13,13 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/go-go-golems/trace-repl/pkg/picocalc"
 	"github.com/go-go-golems/trace-repl/pkg/traceapi"
 	"github.com/go-go-golems/trace-repl/pkg/tracearchive"
-	"github.com/go-go-golems/trace-repl/pkg/tracecompiler"
-	"github.com/go-go-golems/trace-repl/pkg/tracehardware"
+	"github.com/go-go-golems/trace-repl/pkg/traceplugin"
 	"github.com/go-go-golems/trace-repl/pkg/tracerepl"
 	"github.com/go-go-golems/trace-repl/pkg/tracerepo"
 	"github.com/go-go-golems/trace-repl/pkg/traceresults"
-	"github.com/go-go-golems/trace-repl/pkg/tracesimd"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -44,7 +43,8 @@ func serve(ctx context.Context, cfg settings) error {
 // newService opens the evidence once for all sessions. It verifies every
 // stream before serving, so a damaged capture fails here rather than after a
 // researcher has cited one of its references, and no first query pays for
-// decompression. The device study stays optional and visibly absent.
+// decompression. Plugins (the PicoCalc workbench) are opened only when asked
+// for, and their globals are absent otherwise.
 func newService(ctx context.Context, cfg settings, logger zerolog.Logger) (*tracerepl.Service, error) {
 	archive, err := tracearchive.Open(cfg.Archive)
 	if err != nil {
@@ -55,30 +55,8 @@ func newService(ctx context.Context, cfg settings, logger zerolog.Logger) (*trac
 		return nil, errors.Wrap(err, "verify evidence archive")
 	}
 	stats := archive.Stats()
-	logger.Info().Interface("streams", stats["streamInflations"]).Interface("bytes", stats["inflatedBytes"]).
-		Dur("elapsed", time.Since(started)).Msg("verified pass-dump streams against the manifest and indexes")
-	var hardware *tracehardware.Study
-	if cfg.DeviceStudy != "" {
-		hardware, err = tracehardware.Open(cfg.DeviceStudy)
-		if err != nil {
-			return nil, errors.Wrap(err, "open physical trial study")
-		}
-		meta := hardware.Metadata()
-		logger.Info().Str("sourceSHA", meta.SourceSHA).Int("pairs", len(hardware.Rows())).Int("loads", len(hardware.Loads())).Msg("device study available")
-	} else {
-		logger.Info().Msg("no --device-study: hardware.* reports device timings as unavailable")
-	}
-	var simd *tracesimd.Study
-	if cfg.SIMDStudy != "" {
-		simd, err = tracesimd.Open(cfg.SIMDStudy)
-		if err != nil {
-			return nil, errors.Wrap(err, "open SIMD study")
-		}
-		logger.Info().Str("sha256", simd.SHA256()).Bool("empty", simd.Empty()).Int("decisions", len(simd.Decisions())).
-			Int("traces", len(simd.Traces())).Msg("SIMD study verified")
-	} else {
-		logger.Info().Msg("no --simd-study: simd.* reports SIMD attribution as unavailable")
-	}
+	logger.Info().Str("format", archive.Format()).Strs("variants", archive.Variants()).Interface("streams", stats["streamInflations"]).
+		Interface("bytes", stats["inflatedBytes"]).Dur("elapsed", time.Since(started)).Msg("verified pass-dump streams against the manifest and indexes")
 	repo, err := openRepo(cfg)
 	if err != nil {
 		return nil, err
@@ -87,7 +65,15 @@ func newService(ctx context.Context, cfg settings, logger zerolog.Logger) (*trac
 		logger.Info().Str("name", m.Name).Str("path", m.Path).Str("sha256", m.SHA256).Int("bytes", m.Bytes).Msg("mounted read-only file")
 	}
 	logger.Info().Str("root", repo.Root()).Str("head", repo.Head()).Msg("repository available read-only")
-	compilers := tracecompiler.New(repo)
+	var plugins []traceplugin.Plugin
+	if cfg.PicoCalc || cfg.DeviceStudy != "" || cfg.SIMDStudy != "" {
+		pc, err := picocalc.Open(picocalc.Config{DeviceStudy: cfg.DeviceStudy, SIMDStudy: cfg.SIMDStudy}, repo, absPath, logger)
+		if err != nil {
+			return nil, err
+		}
+		plugins = append(plugins, pc)
+		logger.Info().Msg("PicoCalc plugin: compiler, rv32, hardware and simd are installed in every session")
+	}
 	store, err := openResults(cfg)
 	if err != nil {
 		return nil, err
@@ -113,8 +99,7 @@ func newService(ctx context.Context, cfg settings, logger zerolog.Logger) (*trac
 			return nil, errors.Errorf("--idle %q: give a Go duration such as 2h, or 0 to keep sessions", cfg.Idle)
 		}
 	}
-	inputs := inventory{archive: archive, hardware: hardware, hardwarePath: absPath(cfg.DeviceStudy), simd: simd, simdPath: absPath(cfg.SIMDStudy),
-		repo: repo, compilers: compilers}
+	inputs := inventory{archive: archive, repo: repo, plugins: plugins}
 	return tracerepl.New(ctx, func(vm *goja.Runtime) error {
 		if err := traceapi.Install(vm, archive); err != nil {
 			return err
@@ -122,17 +107,10 @@ func newService(ctx context.Context, cfg settings, logger zerolog.Logger) (*trac
 		if err := traceapi.InstallRepo(vm, repo); err != nil {
 			return err
 		}
-		if err := traceapi.InstallRV32(vm); err != nil {
-			return err
-		}
-		if err := traceapi.InstallCompiler(vm, compilers); err != nil {
-			return err
-		}
-		if err := traceapi.InstallHardware(vm, hardware); err != nil {
-			return err
-		}
-		if err := traceapi.InstallSIMD(vm, simd); err != nil {
-			return err
+		for _, p := range plugins {
+			if err := p.Install(vm); err != nil {
+				return errors.Wrapf(err, "install plugin %s", p.Name())
+			}
 		}
 		return traceapi.InstallStats(vm)
 	}, logger, tracerepl.WithInventory(inputs.describe), tracerepl.WithMaxJob(maxJob), tracerepl.WithIdle(idleFor),
@@ -142,13 +120,9 @@ func newService(ctx context.Context, cfg settings, logger zerolog.Logger) (*trac
 // inventory is what GET /info reports about the service's verified inputs.
 // Every field is fixed at startup, so concurrent requests only read it.
 type inventory struct {
-	archive      *tracearchive.Archive
-	hardware     *tracehardware.Study
-	hardwarePath string
-	simd         *tracesimd.Study
-	simdPath     string
-	repo         *tracerepo.Repo
-	compilers    *tracecompiler.Provider
+	archive *tracearchive.Archive
+	repo    *tracerepo.Repo
+	plugins []traceplugin.Plugin
 }
 
 // openResults opens --results, or the user cache directory's
@@ -167,7 +141,8 @@ func openResults(cfg settings) (*traceresults.Store, error) {
 }
 
 // openRepo confines file access to --repo, or to the git work tree that
-// contains the current directory, and reads every --mount now.
+// contains the current directory (or the current directory itself outside
+// any work tree), and reads every --mount now.
 func openRepo(cfg settings) (*tracerepo.Repo, error) {
 	root := cfg.Repo
 	if root == "" {
@@ -176,7 +151,7 @@ func openRepo(cfg settings) (*tracerepo.Repo, error) {
 			return nil, err
 		}
 		if root, err = tracerepo.Discover(cwd); err != nil {
-			return nil, err
+			root = cwd
 		}
 	}
 	mounts := map[string]string{}
@@ -199,27 +174,33 @@ func (in inventory) describe() map[string]any {
 	for _, m := range in.repo.Mounts() {
 		mounts = append(mounts, m.Info())
 	}
+	label := in.archive.Label()
 	info := map[string]any{
-		"repo":     map[string]any{"root": in.repo.Root(), "head": in.repo.Head()},
-		"mounts":   mounts,
-		"compiler": map[string]any{"modules": tracecompiler.Modules, "cachedCommits": in.compilers.Cached()},
-		"build":    buildInfo(),
+		"repo":   map[string]any{"root": in.repo.Root(), "head": in.repo.Head()},
+		"mounts": mounts,
+		"build":  buildInfo(),
 		"archive": map[string]any{
-			"path": in.archive.Dir(), "label": in.archive.Label(), "manifestSHA256": in.archive.ManifestSHA256(),
+			"path": in.archive.Dir(), "label": label, "name": label.String(), "format": in.archive.Format(),
+			"manifestSHA256": in.archive.ManifestSHA256(), "variants": in.archive.Variants(), "phases": in.archive.Phases(),
 			"streams": in.archive.Streams(),
 		},
+		"plugins":     []string{},
 		"deviceStudy": nil,
 		"simdStudy":   nil,
 	}
-	if in.hardware != nil {
-		meta := in.hardware.Metadata()
-		info["deviceStudy"] = map[string]any{"path": in.hardwarePath, "sourceSHA": meta.SourceSHA, "firmwareSHA": meta.FirmwareSHA,
-			"pairs": len(in.hardware.Rows()), "loads": len(in.hardware.Loads())}
+	names := []string{}
+	for _, p := range in.plugins {
+		names = append(names, p.Name())
+		pinfo := p.Info()
+		info[p.Name()] = pinfo
+		// The PicoCalc plugin's studies stay top-level keys, as before the plugin boundary.
+		for _, k := range []string{"deviceStudy", "simdStudy", "compiler"} {
+			if v, ok := pinfo[k]; ok {
+				info[k] = v
+			}
+		}
 	}
-	if in.simd != nil {
-		info["simdStudy"] = map[string]any{"path": in.simdPath, "sha256": in.simd.SHA256(), "empty": in.simd.Empty(),
-			"decisions": len(in.simd.Decisions()), "traces": len(in.simd.Traces())}
-	}
+	info["plugins"] = names
 	return info
 }
 
