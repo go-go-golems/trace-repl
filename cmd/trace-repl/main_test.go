@@ -14,16 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-go-golems/trace-repl/internal/picocalc"
+
 	"github.com/rs/zerolog"
 )
 
 func evidenceRoot(t *testing.T, pattern string) string {
 	t.Helper()
-	roots, err := filepath.Glob(filepath.Join("../../ttmp/2026/11/21", pattern))
-	if err != nil || len(roots) != 1 {
-		t.Fatalf("locate %s: %v %v", pattern, roots, err)
-	}
-	return roots[0]
+	return picocalc.Ticket(t, pattern)
 }
 
 // The served product: verified archive, every session's VM, the optional
@@ -56,7 +54,7 @@ func TestServeWiresVerifiedEvidenceAndOptionalDevice(t *testing.T) {
 		}},
 	} {
 		ctx, cancel := context.WithCancel(context.Background())
-		service, err := newService(ctx, settings{Archive: archive, DeviceStudy: tc.device, SIMDStudy: tc.simd}, zerolog.Nop())
+		service, err := newService(ctx, settings{Archive: archive, Repo: picocalc.Root(t), DeviceStudy: tc.device, SIMDStudy: tc.simd}, zerolog.Nop())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +118,7 @@ func TestInfoNamesTheMountedCapture(t *testing.T) {
 	if err := os.WriteFile(board, []byte(`[1,2,3]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	service, err := newService(ctx, settings{Archive: archive, DeviceStudy: evidenceRoot(t, "PICOCALC-PIE-LOOPS--*"), Mounts: []string{"board=" + board}}, zerolog.Nop())
+	service, err := newService(ctx, settings{Archive: archive, Repo: picocalc.Root(t), DeviceStudy: evidenceRoot(t, "PICOCALC-PIE-LOOPS--*"), Mounts: []string{"board=" + board}}, zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +159,7 @@ func TestInfoNamesTheMountedCapture(t *testing.T) {
 		info.DeviceStudy == nil || info.DeviceStudy.Pairs == 0 || !filepath.IsAbs(info.DeviceStudy.Path) || info.SIMDStudy != nil ||
 		info.Sessions.Max != 32 || info.Limits.SourceBytes != 64<<10 || info.Build == nil ||
 		len(info.Mounts) != 1 || info.Mounts[0].Name != "board" || info.Mounts[0].Path != board || len(info.Repo.Head) != 40 ||
-		!strings.HasSuffix(abs, strings.TrimPrefix(archive, "../../")) || !strings.HasPrefix(abs, info.Repo.Root) {
+		!strings.HasPrefix(abs, info.Repo.Root) {
 		t.Fatalf("info: %+v", info)
 	}
 	if err := client(ctx, settings{Addr: ln.Addr().String()}, "info"); err != nil {

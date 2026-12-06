@@ -11,20 +11,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-go-golems/trace-repl/internal/picocalc"
+
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/traceapi"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracecompiler"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepo"
+	"github.com/go-go-golems/trace-repl/pkg/traceapi"
+	"github.com/go-go-golems/trace-repl/pkg/tracecompiler"
+	"github.com/go-go-golems/trace-repl/pkg/tracerepo"
 )
 
 // rv32VM is a session-like VM with rv32, compiler and the working tree's
 // reference interpreter bound as `ref`.
 func rv32VM(t *testing.T) *goja.Runtime {
 	t.Helper()
-	root, err := tracerepo.Discover(".")
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := picocalc.Root(t)
 	repo, err := tracerepo.Open(root, nil)
 	if err != nil {
 		t.Fatal(err)

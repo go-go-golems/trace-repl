@@ -24,7 +24,7 @@ import (
 	"sync"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepo"
+	"github.com/go-go-golems/trace-repl/pkg/tracerepo"
 	"github.com/pkg/errors"
 )
 

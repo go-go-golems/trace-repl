@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepl"
+	"github.com/go-go-golems/trace-repl/pkg/tracerepl"
 	"github.com/pkg/errors"
 )
 

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-go-golems/trace-repl/internal/picocalc"
+
 	"github.com/rs/zerolog"
 )
 
@@ -32,7 +34,7 @@ func TestResultsRecordCompilerAndRepository(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	dir := t.TempDir()
-	service, err := newService(ctx, settings{Archive: evidenceRoot(t, "PICOCALC-ROW-IR--*"), Results: dir}, zerolog.Nop())
+	service, err := newService(ctx, settings{Archive: evidenceRoot(t, "PICOCALC-ROW-IR--*"), Repo: picocalc.Root(t), Results: dir}, zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}

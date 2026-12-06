@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracesimd"
+	"github.com/go-go-golems/trace-repl/pkg/tracesimd"
 )
 
 type obj = map[string]any

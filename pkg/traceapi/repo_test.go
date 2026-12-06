@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-go-golems/trace-repl/internal/picocalc"
+
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepo"
+	"github.com/go-go-golems/trace-repl/pkg/tracerepo"
 )
 
 func repoVM(t *testing.T, repo *tracerepo.Repo) *goja.Runtime {
@@ -22,10 +24,7 @@ func repoVM(t *testing.T, repo *tracerepo.Repo) *goja.Runtime {
 }
 
 func TestRepoAndMountsInASession(t *testing.T) {
-	root, err := tracerepo.Discover(".")
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := picocalc.Root(t)
 	board := filepath.Join(t.TempDir(), "rows.json")
 	if err := os.WriteFile(board, []byte(`[{"block":0,"value":1.5}]`), 0o644); err != nil {
 		t.Fatal(err)

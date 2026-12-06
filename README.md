@@ -1,58 +1,207 @@
-# trace-repl
+# Compiler trace REPL
 
-A go-go-golems Go binary project.
+`trace-repl` opens the PicoCalc LLVM capture once on the host. Each session has its own JavaScript VM. Bind a query, a derived table or a closure to a variable and use it in later cells. Session variables last until the session closes or the server exits.
 
-## What it does
+## Documentation
 
-- Replace this section with a concise description of the tool.
-- Describe the primary command and its expected inputs/outputs.
-- Link to concrete examples once command behavior exists.
+The binary carries four help pages, embedded from `doc/`:
 
-## Install
+| Command | Page |
+| --- | --- |
+| `trace-repl help trace-repl-user-guide` | The user guide: sessions and cells, the evidence model, plans, states, timelines, units and statuses, the compiler workbench, jobs and results. |
+| `trace-repl help trace-repl-query-examples` | The 25 scripts in `examples/`, each with its real output. `examples/run-all.sh` runs them all in one session. |
+| `trace-repl help trace-repl-js-api` | The JavaScript API reference: every global, method, result shape, status and error code. |
+| `trace-repl help trace-repl-cli-and-http` | Commands, flags, logging, limits and the HTTP protocol. |
 
-Releases publish the `trace-repl` binary through the go-go-golems Homebrew tap:
+`trace-repl help` lists them, and `trace-repl help --ui` browses them. The examples page is generated: after editing a script, run `python3 tools/trace-repl/examples/gen-doc.py --bin BIN --addr ADDR` against a service on the ROW-IR archive. `doc/doc_test.go` fails when a script is not quoted verbatim. Logging flags (`--log-level`, `--log-format`, `--log-file`) belong to the root command and apply to `serve`.
 
-```bash
-brew tap go-go-golems/go-go-go
-brew install --cask trace-repl
+## Start and query
+
+Run these commands from the repository root. The Go module uses the adjacent checkout `../go-go-golems/go-go-goja` (tested at tag `v0.10.7`). Go selects toolchain 1.26.10.
+
+```sh
+tmux new-session -d -s trace-repl \
+  'go run ./tools/trace-repl serve --archive ttmp/2026/11/21/PICOCALC-ROW-IR--trace-the-ray-row-through-gcc-and-llvm-optimization-passes'
+tmux capture-pane -pt trace-repl -S -10
+sid=$(go run ./tools/trace-repl open)
+go run ./tools/trace-repl eval --session "$sid" --code 'q.help()'
+go run ./tools/trace-repl eval --session "$sid" --code 'const doubled = n => n * 2'
+go run ./tools/trace-repl eval --session "$sid" --code 'doubled(21)'
+go run ./tools/trace-repl close --session "$sid"
 ```
 
-Or install the current module directly:
+Before it listens, the server inflates every pass-dump stream once and checks it against the manifest digest and each index header; a damaged capture stops startup, and every reference a session hands out cites verified bytes. It then writes a readiness record with its address. To choose another port, give every command the same `--addr 127.0.0.1:PORT`. To query the independent ESP32-P4 timing captures as well, pass `--device-study ttmp/2026/11/21/PICOCALC-PIE-LOOPS--infer-and-lower-packed-loop-regions-in-unchanged-typed-programs` when starting the server. `hardware.pairs(baseline, candidate, phase)` gives within-block paired device times and `hardware.loads(treatment?)` gives the on-device cold compile cost of each treatment. Without `--device-study`, `hardware.help().available` is false and every data call fails with `missingDeviceStudy`; guest instruction counts in `profiles` are not a substitute for device time. To join compiler SIMD decisions to per-PC execution counts, pass `--simd-study FILE`, one `p4-simd-evidence-v1` JSON file holding RV32 images, decisions with byte ranges, complete per-PC traces and packet sets. The server verifies image digests, ranges, PCs and exact step sums before listening and refuses a malformed file. `simd.executions(decisionID, traceID, role)` sums executions inside one role's ranges and refuses a decision and trace from different images. Without the flag, or with a file that records nothing, `simd.help().available` is false and every data call fails with `missingSIMDStudy` or `emptySIMDStudy`. Server logs support `--log-level debug`. The CLI also reads multi-line programs from stdin when `--code` is absent.
 
-```bash
-go install github.com/go-go-golems/trace-repl/cmd/trace-repl@latest
+## Follow a function across renames
+
+LLVM sometimes continues a function under another name. In the PICOCALC-SHADOW-LLVM capture, the source defines `@kernel` as an alias of `@checked_shadow`. SROA removes the kernel's 18 allocas at middle ordinal 6, while it is still `checked_shadow`. At ordinal 17 GlobalOpt resolves the alias: `kernel` takes the body (with its calls rewritten to `fastcc`) and `checked_shadow` disappears. `kernel`'s own timeline therefore starts at 17 and shows no promotion.
+
+`run.renames()` lists such renames. A rename is recorded when a module print defines a new name that the previous module print declared as an alias of a function that is now gone (method `alias`), or that carries exactly the body the vanished function last had (method `body`). A rename that changes the body and leaves no alias is not detected, and the two names stay two functions. `run.function(name).aliases()` returns the earlier names, newest first. `timeline(phase, { follow: true })` uses each earlier name before its rename; its `measure()` and `changes()` rows carry `function` (the name in that print), `followedAs` and, at the rename, `rename: {from, to, method}`.
+
+```js
+const kernel = a.variant("checked").function("kernel")
+kernel.aliases()[0].name                     // "checked_shadow", renamed at ordinal 17 (method "alias")
+const allocas = q.ir.instructions().opcode("alloca").count()
+q.run(kernel.timeline("middle", { follow: true }).measure(allocas).changes().where(c => c.status === "known" && c.delta < 0))
+// → one row: ordinal 6, SROAPass, 18 → 0, function "checked_shadow"; without follow, no rows
 ```
 
-## Quick start
+## Inspect SIMD decisions by emitted image
 
-```bash
-trace-repl --help
+The SIMD lab service on `127.0.0.1:3794` mounts the ray packet experiments and physics reference. Use the same address for each request. From the project checkout:
+
+```sh
+sid=$(go run ./tools/trace-repl open --addr 127.0.0.1:3794)
+go run ./tools/trace-repl eval --addr 127.0.0.1:3794 --session "$sid" \
+  --code "simd.executions('empty-row','empty-opening','scalar-lane-load')"
+go run ./tools/trace-repl close --addr 127.0.0.1:3794 --session "$sid"
 ```
 
-## Development
+The query counts 9,182 dynamic instructions on the captured opening-scene workload and returns the image digest, the static byte intervals and contributing instruction addresses. The prior packed producer executed 26,070 lane loads on the same fixture. Cross-image address joins fail explicitly. To start an equivalent study or replay its example cells, see the [capture and launch scripts](../../ttmp/2026/11/21/PICOCALC-SIMD-LAB--choosing-simd-packet-boundaries-in-the-typed-compiler-on-esp32-p4/scripts/evidence).
 
-```bash
-make lint
-make test
-make build
-make logcopter-check
-lefthook install
+For the six SIMD experiments, open a session that also contains the physical frame, particle, contact and collision trials. From the repository root, this loader prints an ID after it verifies the example queries.
+
+~~~sh
+ticket=$(ls -d ttmp/2026/11/21/PICOCALC-SIMD-LAB--*)
+python3 "$ticket/scripts/director/09-open-lab-session.py" --keep
+~~~
+
+Reuse the printed ID with the same `eval --addr 127.0.0.1:3794 --session` command above. These are separate expressions that can be evaluated in any order.
+
+~~~js
+lab.rayVersusC("default", "clean")            // paired time ratios to scalar and hand-PIE C
+lab.packetPrediction()                        // predicted vs executed scratch loads
+lab.packetCosts("opening", "mixed")           // physical hand kernel cycles per packet
+lab.frame("default","clean","baseline","empty") // paired physical microseconds
+lab.selection("dynamic", 3, 35)              // prediction, image hash and cycles per call
+lab.physicsPair("contact", 128, "grouped-scalar", "grouped-pie")
+~~~
+
+The director loader adds the `lab` binding only in its new session. The `simd` provider is available in every session of the mounted study. [Study index](../../ttmp/2026/11/21/PICOCALC-SIMD-LAB--choosing-simd-packet-boundaries-in-the-typed-compiler-on-esp32-p4/index.md)
+
+## Load the Typed compiler at a revision
+
+`compiler.at(rev)` loads `compiler/typed/{typed-wasm,typed-async,typed-world,typed-rv32,typed-pie-loops}.js` and `bench/host/{rv32-interp,typed-ray-bench}.js` (at revisions before PICOCALC-REPO-LAYOUT, `firmware/compiler/` and `firmware/tools/`) at a git revision, and `compiler.at("worktree")` loads them from disk. Several revisions coexist in one session: the service evaluates each revision's files inside one function scope that shadows `globalThis`, so revisions share no module objects and nothing reaches the real global object. The compiled wrapper is shared by all sessions, and the 64 KiB cell limit does not apply to it.
+
+```js
+const base = compiler.at("eaf0872"), work = compiler.at("3213028")
+const ray = work.ray                                   // raytrace.typed at 3213028
+base.typedRv32.compile(ray, [], 96 * 1024).image.length // 8632
+work.typedRv32.compile(ray, [], 96 * 1024, {operandLocations: {forward: true, capacity: true, homes: true, saved: true, direct: true}}).image.length // 8048
+work.rayBench.frameProfile(work.typedRv32.compile(ray, [], 96 * 1024)).steps
+work.world("chess").text                               // assembled from apps/typed/chess/app.json
+work.world("agenda")                                   // {name, layout: "builtin", text, files}: reminder.typed + "\n" + entry.typed
+work.files                                             // [{path, sha256, bytes, line}]
 ```
 
-Validate a snapshot package build locally:
+A revision object also has `typedTape` (the tape definition; `null` before it existed), `typedWasm`, `typedAsync`, `typedWorld`, `typedPieLoops`, `interp` (`typedRv32Interp`), `globals` (every name the files published, such as `compileTypedWorldRv32`), `read(path)`, `typedSources()`, `missing` (optional files absent at that revision; the two tools exist from `eaf0872` on) and `where(line)`, which maps a `compiler@REV:LINE` stack position to a file and line. `world(name)` assembles the sources `apps/typed/NAME/app.json` names, each followed by a newline, as the P4 firmware build does (Chess without its embedded painter); a revision from before the app manifests uses `source.list` or, for Files and Agenda, the built-in layouts the firmware used then (`files/files.typed` alone; `agenda/reminder.typed`, a newline and `agenda/entry.typed`), and the result's `layout` (`app.json`, `source.list` or `builtin`) says which applied. `compiler.loaded()` lists every set of compiler files the session loaded, with their digests. A commit is evaluated once per session and `compiler.at` returns the same object again. `"worktree"` re-reads the files on every call. `GET /info` lists the cached commits.
 
-```bash
-GORELEASER_ARGS='--skip=sign --snapshot --clean' \
-  GORELEASER_TARGET='--single-target' make goreleaser
+## Interpret RV32 natively
+
+`rv32` is the RV32 reference interpreter, `bench/host/rv32-interp.js`, run in Go. `rv32.run(program, entry, args, memoryBytes, options)`, `rv32.profile(program, counts)` and `rv32.classify(word, next, after)` have the reference's signatures and results: the same `result`, `trap`, `at`, `steps`, `bytes`, `registers`, per-PC `counts` and fault messages, with `counts` a `Uint32Array`, `bytes` a `Uint8Array` view without the stack and `registers` an `Int32Array`. Faults throw `rv32.Rv32Fault`, which also carries `err.at` and `err.steps`. The ray tracer's opening frame takes about 50 ms instead of 12–45 s for the reference in goja. A run still stops at the cell or job deadline, even with `limit: Infinity`.
+
+`compiler.at(rev).native.rayBench` is that revision's `tools/typed-ray-bench.js` with `typedRv32Interp` bound to `rv32`: the revision's memory layout, arguments and checks, on the native interpreter. `compiler.at(rev).rayBench` keeps the reference, so one cell can compare the two.
+
+```js
+const c = compiler.at("worktree"), program = c.typedRv32.compile(c.ray, [], 65536)
+const frame = c.native.rayBench.openingFrame(program)      // {trap: false, result: 1, steps, counts, bytes, registers}
+rv32.profile(program, frame.counts).filter(r => r.steps)   // per-function rows, as typedRv32Interp.profile
 ```
 
-## Release safety
+The equivalence is tested on 4,000 seeded random programs against the reference in the same VM, and on the opening frame of the default and `{policy: "stock"}` compiles against digests recorded from the reference under Node (`tools/trace-repl/pkg/traceapi/rv32_test.go`). Entry offsets must be integers, as `typedRv32.compile` produces them.
 
-Do not push a `v*` tag until Terraform has provisioned the generated
-repository's `release-trace-repl-builder` and `release-trace-repl-publisher` roles. The
-release workflow intentionally uses GitHub OIDC and the shared publisher
-workflow instead of repository-stored publication secrets.
+## Read repository files and mounted inputs
 
-## License
+A session reads its own inputs instead of receiving them through `eval`. `repo.read(path)` returns a working-tree file as `{path, revision: "worktree", sha256, bytes, gzip, text}`, and `.json()` parses its text. `repo.show(rev, path)` returns the same object for a git revision, with the full commit SHA in `revision`. `repo.list(path, rev?)` lists a directory and `repo.resolve(rev)` names a commit. Paths are relative to the repository root and may not leave it, also not through a symlink; `.git` is not readable. Files are capped at 32 MiB, and a `.gz` file is inflated while its `sha256` and `bytes` describe the compressed file. Content at a revision is cached for all sessions; working-tree reads are not.
 
-MIT. See [LICENSE](LICENSE).
+The repository is `--repo DIR`, or by default the git work tree that contains the server's current directory. For a file elsewhere, pass `--mount NAME=PATH` (repeatable) when starting the server. The file is read and digested before the server listens, appears in `GET /info`, and is `mounts.NAME` in every session. `mounts.list()` describes all mounts without their text.
+
+```js
+const rows = repo.read("ttmp/2026/11/21/PICOCALC-RAY-PARITY--…/various/13-board/rows.json").json()
+repo.show("eaf0872", "picocalc-os/compiler/typed-rv32.js").sha256
+mounts.board.json()          // started with --mount board=/tmp/bench/rows.json
+```
+
+## Session lifetime
+
+A service holds at most 32 sessions. A session that nobody has used for `--idle` (default `2h`; `0` keeps sessions until they are closed) is unloaded, and its bindings are gone. A session that is running or queueing a cell or job is never idle, and its idle time starts when that work ends. A later request to an unloaded session gets HTTP 404 with the reason, for example `session session-… expired after 2h0m0s idle`. `trace-repl sessions --addr …` lists the open sessions with their creation and last-use times, cell and job counts and any running job.
+
+## Run long work as a job
+
+A cell must finish within 15 seconds. A job is a cell with its own deadline, up to the service's `--max-job` (default `10m`). It runs in the same session VM, so it sees every binding of earlier cells and its own top-level declarations persist. While a job is queued or running, the session refuses cells and other jobs at once with HTTP 409 and the job's ID, instead of letting them wait out their deadline. A job's result obeys the same 512 KiB limit as a cell's. A session remembers its last 16 finished jobs.
+
+```sh
+go run ./tools/trace-repl eval --session "$sid" --job --job-timeout 300 < sweep.js   # waits and prints the result like eval
+job=$(go run ./tools/trace-repl eval --session "$sid" --job --detach --code 'longWork()')
+go run ./tools/trace-repl job --session "$sid" --job-id "$job"           # state, and the result once finished
+go run ./tools/trace-repl job --session "$sid" --job-id "$job" --stop    # interrupt it
+```
+
+Interrupting `eval --job` with Ctrl-C stops the job on the service as well. Closing the session stops its job with the reason "job stopped because its session was closed".
+
+## Pass parameters to a cell or job
+
+A cell or job receives its parameters in the global `args`, a fresh object per cell. A cell sent without parameters sees `{}`, never an earlier cell's values, so a reusable script cannot pick up a parameter that another script left behind.
+
+```sh
+trace-repl eval --session "$sid" --arg rev='"worktree"' --arg arms='{"base": {"disable": ["split"]}, "split": {}}' < frame-profile.js
+trace-repl eval --session "$sid" --job --args-file arms.json --arg rev='"eaf0872"' < compile-cost.js
+```
+
+`--arg NAME=JSON` is repeatable; `NAME` is a JavaScript identifier and the value is JSON, so a string needs its quotes (`--arg rev='"worktree"'`). `--args-file PATH` reads one JSON object, and `--arg` replaces its fields. The parameters may be at most 64 KiB. A job's view records the `args` it was submitted with and the SHA-256 and size of its source (`sourceSHA256`, `sourceBytes`).
+
+`args` cannot be shadowed: a top-level `let`, `const`, `class` or `function` named `args` is a syntax or type error, and `delete` or `Object.defineProperty` cannot change it. Assigning `globalThis.args = {...}` still works for the rest of that cell, so scripts that set their own parameters keep working.
+
+## Save results
+
+`results.save(name, value)` writes the value as `NAME.json` in the service's `--results` directory (default: the user cache directory's `picocalc-trace-repl/results`, so saving never writes into the repository). The record names what produced the value: the session, whether a cell or a job saved it (and the job's ID), the SHA-256 and size of that cell's or job's source, its `args`, the repository root and the commit checked out at that moment, and every compiler revision the session loaded (`compiler.loaded()`, with file digests, so a `"worktree"` result identifies the exact uncommitted files). A save replaces an earlier record of the same name, atomically.
+
+```js
+results.save("frame-profile-split", out)   // → {name, path, sha256, bytes, saved}
+results.load("frame-profile-split").value   // the whole record is {name, saved, session, unit, job, script, args, repo, compilers, value}
+results.list()                              // [{name, path, sha256, bytes, saved}]
+```
+
+From the shell, `trace-repl results --addr …` lists the records and `--name NAME` prints one, so a client no longer redirects stdout and unwraps `{"ok", "value"}`. Names are 1–128 letters, digits, `.`, `_` or `-`, starting with a letter or digit.
+
+## Shared statistics
+
+Every session has a `stats` global, so studies stop re-implementing medians and paired comparisons. `stats.median`, `stats.mean`, `stats.quantile(xs, p)` (linear interpolation, R type 7) and `stats.summary(xs)` refuse empty arrays and non-finite values. `stats.paired(rows, {key, control, candidate, value, better})` pairs one control row with one candidate row per key, for example per load block, and returns the median of the per-pair percentage saved, `100 * (1 - candidate / control)`, with wins, losses and ties. It also returns `percentSavedOfMedians`, the change between the two arm medians, which is a different number. It refuses rows that match both arms, duplicate keys within an arm and keys present in only one arm, and names them. `stats.help()` lists the rest.
+
+```js
+stats.paired(rows, {key: "block", control: r => r.arm === 2, candidate: r => r.arm === 3, value: "value"})
+// → {pairs: 6, controlMedian, candidateMedian, medianPercentSaved, percentSavedOfMedians, wins, losses, ties, method, spread, blocks, perPair}
+```
+
+`blocks` is the per-block detail, sorted by key: `[{key, control, candidate, savedPct, outcome}]`, with `outcome` `"win"`, `"loss"` or `"tie"` relative to `better`. `spread` is `stats.summary` of the blocks' `savedPct`, to judge how far the blocks disagree. `perPair` holds the same pairs as `{key, control, candidate, percentSaved}` for older scripts.
+
+## Find out what a running service mounted
+
+Several services often run side by side on different ports. `trace-repl info --addr 127.0.0.1:PORT` prints the inventory of one of them: the archive's directory, ticket name, title and stream digests, the device and SIMD studies (or `null`), open sessions against the limit, and the per-cell limits. `build.revision` is the git commit that `go build` stamped into the binary. A `go run` service has no stamp, so the field is `null`. A binary built inside a git worktree is stamped with the enclosing main checkout's commit, not the worktree's, so build there with `-buildvcs=false`. `q.help()` names the same archive.
+
+## HTTP protocol
+
+| Request | Response |
+| --- | --- |
+| `GET /` | HTTP 200, the list of routes |
+| `GET /info` | HTTP 200, `{"service","build","repo":{"root","head"},"mounts","compiler":{"modules","cachedCommits"},"archive","deviceStudy","simdStudy","sessions":{"open","max","idleSeconds"},"limits":{"sourceBytes","resultBytes","argsBytes","cellSeconds","jobSeconds"},"results":{"dir"},"started"}` |
+| `POST /sessions` with empty body | HTTP 201, `{"id":"session-…"}`; HTTP 429 at 32 open sessions |
+| `GET /sessions` | HTTP 200, `[{"id","created","lastUsed","idleSeconds","cells","jobs","activeJob","busy"}]`, oldest first |
+| `POST /sessions/{id}/eval` with `Content-Type: application/json` and `{"source":"7 * 6"}` | HTTP 200, `{"ok":true,"value":42}` |
+| the same with `{"source":"args.n + 1","args":{"n":41}}` | HTTP 200, `{"ok":true,"value":42}`; `args` must be one JSON object (HTTP 400 otherwise, 413 over 64 KiB) |
+| JS parse or evaluation error | HTTP 200, `{"ok":false,"error":"…"}`. A subsequent valid cell can still run. |
+| Unknown session | HTTP 404 with a JSON error; for a session unloaded after `--idle`, the error says `session … expired after 2h0m0s idle` |
+| `POST /sessions/{id}/jobs` with `{"source":"…","args":{…},"timeoutSeconds":600}` (`args` and `timeoutSeconds` optional) | HTTP 202, `{"job":"job-…","state":"queued","timeoutSeconds":600,…}` |
+| `GET /sessions/{id}/jobs/{job}` | HTTP 200, `{"job","session","state","submitted","started","finished","timeoutSeconds","elapsedSeconds","sourceSHA256","sourceBytes","args","result"}`; `state` is `queued`, `running`, `done`, `failed` or `stopped`, and `result` is a cell result once finished |
+| `GET /sessions/{id}/jobs` | HTTP 200, the session's jobs without results, oldest first |
+| `DELETE /sessions/{id}/jobs/{job}` | HTTP 200, the job after it stopped (waits up to 5 s) |
+| `eval` or a job sent while a job holds the session | HTTP 409, `{"ok":false,"error":"session is busy with job …","job":"job-…"}` |
+| `DELETE /sessions/{id}` | HTTP 204 |
+| `GET /results` | HTTP 200, `[{"name","path","sha256","bytes","saved"}]` sorted by name |
+| `GET /results/{name}` | HTTP 200, the record as stored; HTTP 404 for an unknown name |
+
+A declaration produces `"value":null,"kind":"undefined"`. A cell can emit `console.log`, `info`, `debug`, `warn` or `error`, which appear in the response's optional `console` array. End a cell with a data value to see it as JSON. Return `undefined` explicitly when you want to keep a large binding without transporting its contents. For example, `const values = [1,2,3]; undefined`, followed by `values.length` in a new cell. Redeclaring a top-level lexical binding is a JavaScript error. Use `let` for names that you want to reassign. A cell that fails after declaring a top-level `let`, `const` or `class` leaves that name unusable for the rest of the session; the error names it, and a new name or a new session recovers.
+
+Evaluations within a session execute serially. The execution deadline is 15 seconds including the wait to enter that session. Work that takes longer, such as an equivalence sweep or a compile-cost measurement, runs as a background job (below). Separate sessions can execute concurrently over the archive. A standalone `await expression` cell can consume an immediately settled promise. Ordinary multi-statement cells follow script syntax, so `const r = await q.run(plan)` is a syntax error; write `const r = q.run(plan)`. An interrupted cell reports whether it reached the deadline or its session or the service closed. The API operates on local evidence synchronously. Promise-based external I/O has no event source.
+
+Use this service with trusted researchers on a local machine. It binds a loopback address and provides the selected archive and standard JavaScript objects. It omits a general host module loader. The evaluator caps the size of incoming source and outgoing serialized results and captures a limited amount of console output. JavaScript can still allocate memory in the host process. For jobs that require a hard process-memory limit, choose an operating-system resource boundary for the server.

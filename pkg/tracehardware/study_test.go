@@ -10,15 +10,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/go-go-golems/trace-repl/internal/picocalc"
 )
 
 func actualRoot(t *testing.T) string {
 	t.Helper()
-	dirs, err := filepath.Glob("../../../../ttmp/2026/11/21/PICOCALC-PIE-LOOPS--*")
-	if err != nil || len(dirs) != 1 {
-		t.Fatalf("locate study: %v %v", dirs, err)
-	}
-	return dirs[0]
+	return picocalc.Ticket(t, "PICOCALC-PIE-LOOPS--*")
 }
 
 func median(xs []float64) float64 {

@@ -2,22 +2,19 @@ package traceapi
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"testing"
 
+	"github.com/go-go-golems/trace-repl/internal/picocalc"
+
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracearchive"
+	"github.com/go-go-golems/trace-repl/pkg/tracearchive"
 )
 
 // Field note N3: SROA removed the shadow kernel's 18 allocas while it was
 // called checked_shadow; GlobalOpt renamed it kernel at middle ordinal 17.
 // kernel's own timeline shows no promotion; the followed timeline does.
 func TestFollowedTimelineCrossesGlobalOptRename(t *testing.T) {
-	dirs, err := filepath.Glob("../../../../ttmp/2026/11/21/PICOCALC-SHADOW-LLVM--*")
-	if err != nil || len(dirs) != 1 {
-		t.Fatalf("find SHADOW-LLVM archive: %v %v", dirs, err)
-	}
-	archive, err := tracearchive.Open(dirs[0])
+	archive, err := tracearchive.Open(picocalc.Ticket(t, "PICOCALC-SHADOW-LLVM--*"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,8 @@ import (
 	"os"
 	"strconv"
 	"testing"
+
+	"github.com/go-go-golems/trace-repl/internal/picocalc"
 )
 
 // The conformance suite (bench/reference/rv32/vectors.jsonl, written by
@@ -64,7 +66,7 @@ func registers(m map[string]string) (r [32]uint32) {
 
 func loadVectors(t *testing.T) []vector {
 	t.Helper()
-	f, err := os.Open("../../../../bench/reference/rv32/vectors.jsonl")
+	f, err := os.Open(picocalc.Path(t, "bench/reference/rv32/vectors.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}

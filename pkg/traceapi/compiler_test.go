@@ -9,17 +9,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-go-golems/trace-repl/internal/picocalc"
+
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracecompiler"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepo"
+	"github.com/go-go-golems/trace-repl/pkg/tracecompiler"
+	"github.com/go-go-golems/trace-repl/pkg/tracerepo"
 )
 
 func compilerVM(t *testing.T) (*goja.Runtime, string) {
 	t.Helper()
-	root, err := tracerepo.Discover(".")
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := picocalc.Root(t)
 	repo, err := tracerepo.Open(root, nil)
 	if err != nil {
 		t.Fatal(err)

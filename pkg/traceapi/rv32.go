@@ -8,7 +8,7 @@ import (
 	"reflect"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerv32"
+	"github.com/go-go-golems/trace-repl/pkg/tracerv32"
 )
 
 //go:embed rv32.js

@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/traceapi"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracerepl"
+	"github.com/go-go-golems/trace-repl/pkg/traceapi"
+	"github.com/go-go-golems/trace-repl/pkg/tracerepl"
 	"github.com/rs/zerolog"
 )
 

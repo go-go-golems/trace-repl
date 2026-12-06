@@ -15,7 +15,7 @@ import (
 	"github.com/dop251/goja/parser"
 	"github.com/go-go-golems/go-go-goja/pkg/engine"
 	"github.com/go-go-golems/go-go-goja/pkg/replsession"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/traceresults"
+	"github.com/go-go-golems/trace-repl/pkg/traceresults"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 )

@@ -10,16 +10,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-go-golems/trace-repl/internal/picocalc"
+
 	"golang.org/x/sync/errgroup"
 )
 
 func actualArchive(t testing.TB) *Archive {
 	t.Helper()
-	dirs, err := filepath.Glob("../../../../ttmp/2026/11/21/PICOCALC-ROW-IR--*")
-	if err != nil || len(dirs) != 1 {
-		t.Fatalf("find archive: %v %v", dirs, err)
-	}
-	a, err := Open(dirs[0])
+	a, err := Open(picocalc.Ticket(t, "PICOCALC-ROW-IR--*"))
 	if err != nil {
 		t.Fatal(err)
 	}

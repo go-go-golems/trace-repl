@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracehardware"
+	"github.com/go-go-golems/trace-repl/pkg/tracehardware"
 )
 
 // The study is optional. Without it, hardware.help() still answers and every

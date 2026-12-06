@@ -1,22 +1,19 @@
 package traceapi_test
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/go-go-golems/trace-repl/internal/picocalc"
+
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/traceapi"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracearchive"
+	"github.com/go-go-golems/trace-repl/pkg/traceapi"
+	"github.com/go-go-golems/trace-repl/pkg/tracearchive"
 )
 
 func loadArchive(t *testing.T) *tracearchive.Archive {
 	t.Helper()
-	roots, err := filepath.Glob("../../../../ttmp/2026/11/21/PICOCALC-ROW-IR--*")
-	if err != nil || len(roots) != 1 {
-		t.Fatalf("expected one archived fixture: %v (%v)", roots, err)
-	}
-	archive, err := tracearchive.Open(roots[0])
+	archive, err := tracearchive.Open(picocalc.Ticket(t, "PICOCALC-ROW-IR--*"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -57,7 +57,7 @@ func TestExamplesPageQuotesEveryScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scripts, err := filepath.Glob("../examples/[0-9][0-9]-*.js")
+	scripts, err := filepath.Glob("../../examples/[0-9][0-9]-*.js")
 	if err != nil || len(scripts) == 0 {
 		t.Fatalf("no example scripts found: %v", err)
 	}

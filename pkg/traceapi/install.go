@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/dop251/goja"
-	"github.com/go-go-golems/picocalc-trace/tools/trace-repl/pkg/tracearchive"
+	"github.com/go-go-golems/trace-repl/pkg/tracearchive"
 )
 
 //go:embed query/*.js
