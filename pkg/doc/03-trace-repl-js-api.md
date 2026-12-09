@@ -69,7 +69,7 @@ A session is one goja VM with standard ECMAScript built-ins. It has no `require`
 | `q.explain(plan)` | eager | `{kind: "explain", root, nodes: [{id, kind, label, inputs, consumers}], shared, sources, evaluation}`. Evaluates nothing. |
 | `q.param.int(name, {min, max, default})` | handle | Declares an integer parameter. Read it in a predicate through `ctx.param(p)` and list it in `dependsOn`; bind it with `q.run(plan, {bindings: {name: value}})`. |
 | `q.param.choice(name, values)` | handle | Declares a parameter limited to `values`. It can stand in for an arm name: `profiles.arm(p)`. |
-| `q.fragment(name).on("irFunction", {member: fn => metric, ...})` | handle | A named, versioned bundle of metric definitions (`"picocalc.row.v1"`). `fn.with(fragment)` returns an object whose members build each metric once per function handle. The only target is `"irFunction"`. |
+| `q.fragment(name).on("irFunction", {member: fn => metric, ...})` | handle | A named, versioned bundle of metric definitions (`"picocalc.row.v1"`). `fn.with(fragment)` returns an object whose members build each metric once per function handle. `"irFunction"` is the LLVM function target; "The query grammar" lists the others. |
 | `q.session.pin(result, note)` | eager | Records a result in the session's pin list. `q.session.pins()` returns `[{id, note, result}]`, and `q.session.clear()` empties the list. Pins never change plans. |
 | `q.capabilities()` | eager | `[{capability, status, reason?, use?}]` for the mounted archive. |
 | `q.status()` | eager | `{version, bridge, archive: {variants, streams, ...}, ...}`: what the engine has loaded. |
@@ -270,6 +270,39 @@ C arms count QEMU guest instructions inside the row symbol, and Typed arms count
 
 The result is `{kind: "comparison", status, before, after, valueType, unit, delta, percent?, denominator?, equal?, transition?, matchedOn, interval?}`.
 
+## The query grammar
+
+One grammar answers every compiler domain (LLVM now; V8 and compiler-toolkit as they arrive). It has four nouns: a **stage** is a function after one pass, a **node** is an instruction of a stage, a **site** is a source location or a bytecode instruction, and an **event** is a record at a site, such as a remark. Each domain supplies its tracks, event kinds and fields; the verbs are the same everywhere. Today's names above keep their answers, and `q.complete(fn, "")` marks them `llvm.v1`. `q.help("grammar")` is the short version of this section.
+
+| Member | Kind | Description |
+| --- | --- | --- |
+| `a.variants({domain}?)` | eager | Adds `domain` to each entry; `{domain: "llvm"}` keeps one domain's variants. |
+| `v.tracks()`, `fn.tracks()` | eager | `{stages: [tracks], events: [kinds]}`. LLVM: tracks `middle` and `backend`, kinds `remark` and `note`. |
+| `fn.stages(track, {follow?})` | plan | Stage rows `{track, compile, ordinal, name, changed, measures, delta, ref}`; LLVM adds `variant`, `function`, `pass`, `header`, `printed`, `first`, `loopPasses` and `scope`. The stages are the events of `fn.timeline(track)` with the host's pass summaries; `measures` holds `nodes` (instructions), `blocks`, `calls` and `op:NAME`. Loop-fragment prints have `null` measures. |
+| `stages.at(name \| ordinal \| param)`, `.first()`, `.last()` | plan | One stage. A name picks its first stage; `.where({name})` lists all. `stage.before` is the previous stage of the track. An unknown name throws `[unknownStage]`. |
+| `stages.names()` | eager | The distinct stage names, in order: choices for a parameter. |
+| `stage.nodes(spec?)`, `stage.node(id)` | plan | Node rows `{id, op, label, inputs, site, attrs}`. For LLVM a node is an IR instruction: `id` is its position, `inputs` its operands, `attrs` `{line, block, result}`, and `site` is `null`, because prints after a pass carry `!dbg` references but not their metadata. A print that is not a whole function answers `unavailable`. |
+| `stage.text()` | plan | The stage's function text, with its source. |
+| `stages.measure(metric)` | plan | One row per stage. For LLVM the rows are `timeline.measure()` rows with `track` and `stage` added, and `.changes()` marks gaps the same way. |
+| `fn.events(kind, spec?)`, `v.events(kind)`, `a.events(kind)` | plan | Event rows `{kind, type, variant, function, site, time, ref, …}`. LLVM's kind is `remark`: `type` is the remark's kind (`passed`, `missed`, `analysis`), `ref` cites the remarks file (`{file, fileSHA, entry}`), and the remark's fields follow. An argument that names a track keeps today's meaning, the track's dumps. A variant captured without remarks answers `unavailable`. |
+| `fn.sites(spec?)`, `fn.site(at)` | plan, eager | Sites `{key, variant, function, offset, position, file, line, column, text}`. LLVM's sites are the distinct `!dbg` locations of the function in the initial module (the innermost location, with `inlinedAt` and `scope`). The key is the input's SHA-256 prefix with line and column, so a remark at the same place has the same key. Without `--debug-lines` they are `unavailable` (`missingDebugLocations`). |
+| `rows.where(spec \| fn, {dependsOn}?)` | plan | A spec is an object of field matchers: a value, a `/regex/`, an array (any of), a parameter, or a nested spec. An unknown field throws `[unknownField]` when the plan is built. |
+| `rows.select("a", "site.key", …)`, `rows.select(r => ({…}))` | plan | Fields, dotted paths and fragment fields, or a run-time lambda. |
+| `rows.join(other, {on, as})` | plan | Each row with the array of `other`'s rows whose key equals its own: `on` is `"site"`, a field path, or `{left, right}` (paths or key lambdas), and `as` defaults to `matches`. Nothing is dropped or repeated. |
+| `rows.limit(n \| param)`, `rows.cursor()` | plan, eager | A cursor moves through evaluated rows: `index`, `length`, `row`, `next()`, `prev()`, `first()`, `last()`, `seek(pred \| spec)`. A stage cursor adds `stage`, `at(name \| ordinal)`, `nodes(spec)`, `node(id)`, `text()` and `diff(spec)` (node counts by `op:` against the previous stage). |
+| `q.nodes(spec)`, `q.count(selector)` | value, metric | A node selector, and the metric that counts its nodes in any domain's stage. `q.count(q.nodes({op: "alloca"}))` equals `q.ir.instructions().opcode("alloca").count()`. |
+| `q.metric(name, g => number, {valueType?})` | metric | A run-time lambda over one snapshot: `g.stage`, `g.nodes(spec)` (views), `g.node(id)`, `g.text()`. Its values are not cached across runs. |
+| `metric.at(stage)` | plan | The metric at one picked stage. |
+| `q.compare(rows, rows).matchOn(field, …)` | plan | Rows `{<field>, only: "left" \| "right" \| "both", left: [rows], right: [rows]}`. Stage rows match on `name` and measurements on `stage` by default. Two value plans compare as before. |
+| `q.param.regex \| text \| bool(name, {default})` | handle | More parameter kinds. A regex parameter is bound as a string and compiled when the plan runs. `plan.params()` lists every parameter in the plan's DAG with its `label`, `widget` and `hint`. |
+| `q.choose(param, {value: plan, …})` | plan | Runs the plan the parameter chooses; handles are eager, so `a.variant(param)` is refused. |
+| `q.fragment(name).on(target, {m: (h, …) => …}).fields(target, {f: row => v})` | handle | Methods on handles (`archive`, `variant`, `function`, `stage`, `site`, optionally `<domain>.`), and run-time fields on rows (`stage`, `node`, `site`, `event`, optionally `<domain>.` and `.<kind>`). `q.use(f)` installs it for the session, and `handle.use(f)` returns a copy of one handle with its methods. A member that every handle has throws `[fragmentShadowsCore]`; two fragments with one member throw `[fragmentCollision]`. |
+| `x.doc(spec \| (x, env) => spec)`, `x.doc()` | handle, eager | Handles, plans, metrics, parameters, fragments and cursors take docs. The fields are `title`, `summary`, `signature`, `unit`, `label`, `widget`, `hint`, `choices`, `members`, `highlights` (`[{site, tone, note}]`), `see`, `examples` and `x`; anything else throws `[unknownDocField]`. `q.run(plan).doc()` reads the plan's doc with `env.result` set. A doc function that throws gives `{docError}`. |
+| `q.complete(x, prefix)`, `q.help(x)`, `q.docs()` | eager | The members of `x` that start with `prefix`, each with its signature, summary and choices; the same entries as text; the whole registry. |
+| `q.session.note(site, text, attrs?)`, `q.session.notes(spec?)` | eager, plan | A note at a site (a site, a site row, or a node with a site) is an event of kind `note` on that function: `fn.events("note")`. Notes belong to the session, never to the capture. |
+
+Every handle, plan and namespace answers through a Proxy: a member that does not exist throws `[unknownMethod]` with the nearest member; `nodes()` on a list of stages throws `[needStage]`; a plan method on a value inside a run-time lambda throws `[valueInLambda]`; and assigning to a row inside a lambda throws `[readOnly]`.
+
 ## The PicoCalc plugin
 
 `hardware`, `simd`, `compiler` and `rv32` belong to the PicoCalc workbench plugin (`pkg/picocalc`), installed by `serve --picocalc` (or implied by `--device-study` or `--simd-study`). Without it they are not defined, and `info` reports `plugins: []`. They read the ds-js-os repository given as `--repo`.
@@ -443,6 +476,7 @@ Refusals are thrown as `QueryError` with the message `[code] message\n  fix: ...
 | Plans | `notAPlan`, `notEvaluated`, `alreadyMaterialized`, `badArgument`, `badType`, `typeError` |
 | Arithmetic | `incompatibleUnits`, `incompatibleScope`, `doubleCount`, `percentBaselineRequired` |
 | Parameters | `undeclaredParam`, `unboundParam`, `badBinding` |
+| Grammar | `unknownMethod`, `notInDomain`, `needStage`, `valueInLambda`, `readOnly`, `unknownStage`, `unknownTrack`, `unknownKind`, `unknownSite`, `unknownDomain`, `unknownDocField`, `fragmentCollision`, `fragmentShadowsCore`, `runLocalKey`, `noSite`, `noStage` |
 | Sources | `unavailable` (`profiles.source(name)` could not read the source), `unsupported`, `noBridge`, `bridge` |
 | Studies | `missingDeviceStudy`, `missingSIMDStudy`, `emptySIMDStudy` |
 

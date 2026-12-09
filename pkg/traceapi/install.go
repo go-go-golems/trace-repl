@@ -117,6 +117,14 @@ func Install(vm *goja.Runtime, archive *tracearchive.Archive, domains ...tracedo
 			return copyJSON(map[string]any{"ticket": label.Ticket, "title": label.Title, "name": label.String()}, nil)
 		},
 		"variantInfo": func(variant string) goja.Value { return copyJSON(archive.Variant(variant), nil) },
+		// domains names the compiler of every variant: the domain whose query files read it.
+		"domains": func() goja.Value {
+			out := map[string]string{}
+			for _, v := range archive.Variants() {
+				out[v] = archive.Compiler(v)
+			}
+			return copyJSON(out, nil)
+		},
 		"manifest": func() goja.Value {
 			return copyJSON(map[string]any{"format": archive.Format(), "manifest": archive.Manifest(), "dir": archive.Dir(), "phases": archive.Phases()}, nil)
 		},

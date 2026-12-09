@@ -30,7 +30,8 @@
       '  loads = q.ir.instructions().opcode("load").count()',
       '  q.run(loads.at(middle.last().after))                     // static sites, with witnesses',
       '  q.run(middle.measure(loads).changes().where(c => c.status === "known" && c.delta < 0).first())',
-      'Topics: q.help("passes" | "remarks" | "plans" | "events" | "timeline" | "states" | "metrics" | "changes" | "machine" | "profiles" | "compare" | "capabilities" | "params" | "results" | "errors" | "cache").',
+      'One grammar for every compiler (stages, nodes, sites, events; join, compare, params, fragments, docs, cursors, notes): q.help("grammar").',
+      'Topics: q.help("grammar" | "passes" | "remarks" | "plans" | "events" | "timeline" | "states" | "metrics" | "changes" | "machine" | "profiles" | "compare" | "capabilities" | "params" | "results" | "errors" | "cache").',
       'Examples in topics other than passes and remarks use the names of the PicoCalc ROW-IR capture (variant "checked", function "row").',
       'Every object answers .help(). Statuses: available · absent (module print lacks the function) · unavailable (capture lacks it) · unsupported (parser limit).',
       ...(root.compiler && typeof root.compiler.help === 'function'
@@ -214,6 +215,24 @@
         liveList(() => index().variants.map(v => v + ': ' + (remarkPhases(v).join('+') || 'none')).join(', ')) + '.',
       'capture keeps the remarks of the --function functions (all with --all-remarks); compile with --debug-lines for source locations.',
     ].join('\n'),
+    grammar: () => [
+      'One grammar for every domain (TRACE-002 design-doc 02). Four nouns: stage (a function after a pass), node (an instruction),',
+      'site (a source location or bytecode instruction), event (a remark, an IC, a deopt, a note).',
+      '  fn.tracks()                                   // { stages: [tracks], events: [kinds] }',
+      '  sroa = fn.stages("middle").at("SROAPass")     // one stage; .first() .last() .before',
+      '  q.run(sroa.before.nodes({ op: "alloca" }).count())     // specs: values, /regex/, [any of], params, nested specs',
+      '  allocas = q.count(q.nodes({ op: "alloca" }))  // a metric any domain answers; q.metric(name, g => number) for lambdas',
+      '  q.run(fn.stages("middle").measure(allocas).changes().where({ status: "known" }))',
+      '  q.run(fn.events("remark").where({ type: "missed" }).select("pass", "site.line", "message"))',
+      '  rows.join(other, { on: "site" | "field" | { left, right }, as: "matches" })   // nests: each row gets an array',
+      '  q.compare(fn.stages("middle").where({ changed: true }), other.stages("middle").where({ changed: true })).matchOn("name")',
+      '  p = q.param.regex("ops", { default: "^phi$" }).doc({ widget: "text" }); plan.params(); q.run(plan, { bindings: { ops: "…" } })',
+      '  q.choose(param, { value: plan, … })   q.fragment("my.v1").on("function", { … }).fields("node", { … }); q.use(f); fn.use(f)',
+      '  x.doc({ title, summary, … })  x.doc((x, env) => …)  x.doc()  q.complete(x, "st")  q.help(x)',
+      '  c = fn.stages("middle").cursor(); c.next(); c.seek(s => s.changed); c.nodes({ op: "phi" }); c.diff()',
+      '  q.session.note(site, "text", { tag }) ; fn.events("note") ; q.session.notes({ tag })',
+      'Today\'s names (timeline, passes, remarks, comparePasses, …) keep working: q.complete(fn, "") marks them llvm.v1.',
+    ].join('\n'),
     cache: () => 'q.cache() → bounded session caches (texts, snapshots, values) with hits/misses/evictions. Keys use declarative plan parts only; lambdas never enter a key. q.cache({ clear: true }) empties them.',
   };
   const TOPIC_ALIASES = { event: 'events', archive: 'events', rows: 'events', select: 'events', run: 'timeline', function: 'timeline',
@@ -222,7 +241,8 @@
     arms: 'profiles', arm: 'profiles', totals: 'profiles', typed: 'profiles', add: 'compare', bundle: 'compare', explain: 'compare',
     percent: 'compare', unsupported: 'capabilities', missing: 'capabilities', remark: 'remarks', pass: 'passes', passTotals: 'passes', comparePasses: 'passes', pc: 'capabilities',
     joinPCs: 'capabilities', source: 'capabilities', sourceLocations: 'capabilities', param: 'params', bindings: 'params',
-    result: 'results', shapes: 'results', error: 'errors', plan: 'plans', eager: 'plans', lazy: 'plans', describe: 'plans',
+    result: 'results', shapes: 'results', error: 'errors', stages: 'grammar', nodes: 'grammar', sites: 'grammar', join: 'grammar',
+    fragments: 'grammar', docs: 'grammar', cursor: 'grammar', notes: 'grammar', domains: 'grammar', plan: 'plans', eager: 'plans', lazy: 'plans', describe: 'plans',
     materialized: 'plans', notAPlan: 'plans', alreadyMaterialized: 'plans', 'q.run': 'plans' };
   const KIND_TOPICS = { events: 'events', pick: 'events', event: 'events', ordinals: 'events', count: 'results', state: 'states', excerpt: 'states',
     text: 'states', measurement: 'metrics', measurements: 'changes', changes: 'changes', uses: 'metrics', total: 'profiles',
@@ -230,6 +250,7 @@
     sourceLocations: 'capabilities', rows: 'events', archive: 'events', run: 'timeline', 'function': 'timeline' };
   function helpText(topic) {
     if (topic === undefined || topic === null || topic === '') return TOPICS.index();
+    if (typeof topic === 'object') return helpOf(topic);
     const t = TOPICS[topic] ? topic : TOPIC_ALIASES[topic] || KIND_TOPICS[topic];
     if (!t) throw unknownName('unknownTopic', 'help topic', topic, Object.keys(TOPICS));
     return TOPICS[t]();
@@ -260,7 +281,7 @@
     return Object.keys(cache).map(k => cache[k].stats()).concat([{ name: 'resolvedScopes', entries: resolvedScopes.size }]);
   }
   function status() {
-    const methods = ['events', 'text', 'profile', 'stats', 'initialModule', 'profileSHA', 'renames', 'timeline', 'passTotals', 'comparePasses', 'remarks', 'remarkPhases', 'variantInfo', 'manifest', 'module'];
+    const methods = ['events', 'text', 'profile', 'stats', 'initialModule', 'profileSHA', 'renames', 'timeline', 'passTotals', 'comparePasses', 'remarks', 'remarkPhases', 'remarkSpec', 'variantInfo', 'manifest', 'module', 'domains'];
     return { version: VERSION, bridge: methods.filter(m => bridge && typeof bridge[m] === 'function'),
       archive: liveList(() => ({ variants: index().variants, streams: archive.streams() })), caches: cacheStats(), host: liveList(() => callBridge('stats', [])) };
   }
@@ -272,10 +293,11 @@
     help() { return helpText('metrics'); },
   };
   param.help = () => helpText('params');
-  session.help = () => 'q.session.pin(result, note) · q.session.pins() · q.session.clear() — pins are a session effect; plans stay unchanged.';
+  session.help = () => 'q.session.pin(result, note) · q.session.pins() · q.session.clear() — pins are a session effect; plans stay unchanged. ' +
+    'q.session.note(site, text, attrs) · q.session.notes(spec) — notes are events of kind note, in this session only.';
   const q = {
     version: VERSION,
-    run: runPlan,
+    run: runDocumented,
     help: helpText,
     archive(arg) {
       if (arg !== undefined) throw QueryError('noPaths', 'this session has one archive and the API takes no paths', { fix: 'q.archive() or the global a' });
@@ -288,11 +310,24 @@
     ir, machine, param, session,
     bundle,
     add() { return new AddPlan(Array.prototype.slice.call(arguments), null); },
-    compare(before, after) { return new ComparePlan(before, after, {}); },
+    compare,
     joinPCs(summary, image) { return new JoinPlan(summary, image, []); },
     explain, fragment, capabilities, status,
     cache: cacheStats,
+    nodes: nodesSelector,
+    count: countMetric,
+    metric: lambdaMetric,
+    choose,
+    use: useFragment,
+    complete,
+    docs: registry,
   };
-  root.q = q;
-  root.a = archive;
-  root.profiles = profilesApi;
+  // Every public object reaches the user through the diagnostics factory (query/72).
+  [[Plan, null], [FunctionHandle, 'function'], [Run, 'variant'], [SiteHandle, 'site'], [StagePick, 'stage'], [Metric, null], [Param, null],
+    [Fragment, null], [NodeSelector, null], [InstructionQuery, null], [ProfileSelection, null], [InitialModule, null], [Remarks, null],
+    [ArgumentRef, null], [ImageRef, null], [RowCursor, null]].forEach(c => exposable(c[0], c[1]));
+  NOUN_PROTOS.archive = [archive];
+  [[q, 'q'], [ir, 'q.ir'], [machine, 'q.machine'], [param, 'q.param'], [session, 'q.session']].forEach(n => NAMESPACES.push(n));
+  root.q = expose(q);
+  root.a = expose(archive);
+  root.profiles = expose(profilesApi);

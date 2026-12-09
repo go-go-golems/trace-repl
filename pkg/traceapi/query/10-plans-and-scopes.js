@@ -17,11 +17,15 @@
     toJSON() { return { plan: this._label, kind: this._kind, note: 'not evaluated yet: q.run(plan) or plan.run()' }; }
     _evaluate(ctx) {
       if (ctx.memo.has(this)) return ctx.memo.get(this);
-      const value = markMaterialized(this._eval(ctx), { what: 'result', of: this._label, kind: this._kind });
+      let raw;
+      try { raw = this._eval(ctx); }
+      catch (err) { if (!isUnavailable(err)) throw err; raw = this._unavailableResult(err.unavailable); }
+      const value = markMaterialized(raw, { what: 'result', of: this._label, kind: this._kind });
       ctx.memo.set(this, value);
       return value;
     }
     _eval() { throw QueryError('internal', 'plan kind ' + this._kind + ' has no evaluator'); }
+    _unavailableResult(u) { return Object.assign({ kind: this._kind, of: this._label }, u); }
   }
   // Reading a result field on an unevaluated plan is the plan-builder version of a missing await:
   // make it an instruction instead of a silent undefined.

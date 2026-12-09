@@ -71,6 +71,14 @@ func (d data) Bridge(vm *goja.Runtime, copyJSON func(any, error) goja.Value) map
 			}
 			return copyJSON(tracearchive.ComparePasses(l, r), nil)
 		},
+		// remarkSpec is the manifest entry of a remarks file, which a remark event's ref cites.
+		"remarkSpec": func(variant, phase string) goja.Value {
+			spec, ok := archive.RemarkSpec(variant, phase)
+			if !ok {
+				return copyJSON(nil, nil)
+			}
+			return copyJSON(spec, nil)
+		},
 		"remarkPhases": func(variant string) goja.Value {
 			phases := archive.RemarkPhases(variant)
 			if phases == nil {

@@ -9,7 +9,10 @@
     }
     _unit() { return this._opts.unit || 'rows'; }
     _what() { return this._opts.what || 'row'; }
-    _view(r) { return this._opts.view ? this._opts.view(r) : strictView(r, this._what()); }
+    _view(r, ctx) {
+      if (this._opts.view) return this._opts.view(r, ctx);
+      return this._opts.info ? nounView(r, this._opts.info, ctx) : strictView(r, this._what());
+    }
     _derive(kind, label, each, extra) {
       return new Rows(kind, label, each, Object.assign({}, this._opts, extra || {}, { parent: this }));
     }
@@ -18,30 +21,60 @@
       this._each(ctx, r => { out.push(r); return limit !== undefined && out.length >= limit; });
       return out;
     }
+    // where(spec | row => bool): a spec is data (design-doc 02 §4.2), checked against the rows' fields now and
+    // matched at run time; a lambda gets a strict view of each row and ctx.param for the parameters in dependsOn.
     where(pred, options) {
+      const self = this;
+      if (isSpec(pred)) {
+        checkSpec(pred, this._opts.info, 'where');
+        const info = this._opts.info || null, what = this._what();
+        return this._derive(this._kind, this._label + '.where(' + specLabel(pred) + ')', (ctx, visit) => {
+          const bound = bindMatcher(pred, ctx);
+          return self._each(ctx, r => (matchRow(r, bound, ctx, info, what) ? visit(r) : false));
+        }, { filtered: true, refs: specParams(pred) });
+      }
       if (typeof pred !== 'function')
-        throw QueryError('badArgument', 'where(pred) takes a function of one ' + this._what(), { fix: '.where(e => e.pass === "EarlyCSEPass")' });
-      const self = this, deps = (options && options.dependsOn) || [];
+        throw QueryError('badArgument', 'where takes a spec such as { pass: "EarlyCSEPass" } or a function of one ' + this._what(),
+          { fix: '.where({ pass: "EarlyCSEPass" }) or .where(e => e.pass === "EarlyCSEPass")' });
+      const deps = (options && options.dependsOn) || [];
       return this._derive(this._kind, this._label + '.where(' + shortFn(pred) + ')', (ctx, visit) =>
-        self._each(ctx, r => (pred(self._view(r), paramReader(ctx, deps)) ? visit(r) : false)), { filtered: true });
+        self._each(ctx, r => (pred(self._view(r, ctx), paramReader(ctx, deps)) ? visit(r) : false)), { filtered: true, refs: deps.filter(d => d instanceof Param) });
     }
     limit(n) {
-      if (!(n >= 0)) throw QueryError('badArgument', 'limit(n) needs a non-negative number', { fix: '.limit(10)' });
+      if (!(n instanceof Param) && !(n >= 0)) throw QueryError('badArgument', 'limit(n) needs a non-negative number or an int parameter', { fix: '.limit(10)' });
       const self = this;
-      return this._derive(this._kind, this._label + '.limit(' + n + ')', (ctx, visit) => {
+      return this._derive(this._kind, this._label + '.limit(' + (n instanceof Param ? n.name : n) + ')', (ctx, visit) => {
         let k = 0;
-        if (n === 0) return;
-        self._each(ctx, r => { k++; return visit(r) || k >= n; });
-      });
+        const max = n instanceof Param ? readParam(ctx, n) : n;
+        if (max === 0) return;
+        self._each(ctx, r => { k++; return visit(r) || k >= max; });
+      }, { refs: n instanceof Param ? [n] : [] });
     }
+    // select("a", "site.offset", …) projects fields and dotted paths (fragment fields included);
+    // select(row => ({…})) builds each output row with a run-time lambda.
     select() {
       const fields = Array.prototype.slice.call(arguments);
-      const self = this;
-      if (!fields.length) throw QueryError('badArgument', 'select needs field names', { fix: '.select("ordinal", "pass")' });
+      const self = this, info = this._opts.info || null, what = this._what();
+      if (fields.length === 1 && typeof fields[0] === 'function') {
+        const fn = fields[0];
+        return new Rows('rows', this._label + '.select(' + shortFn(fn) + ')', (ctx, visit) => self._each(ctx, r => {
+          const out = fn(self._view(r, ctx), paramReader(ctx, []));
+          if (out === null || typeof out !== 'object' || Array.isArray(out))
+            throw QueryError('badArgument', 'select(row => …) must return an object for each row; got ' + describeValue(out), { fix: '.select(r => ({ name: r.name }))' });
+          return visit(out);
+        }), { unit: this._unit(), what: what + ' projection', parent: this });
+      }
+      if (!fields.length) throw QueryError('badArgument', 'select needs field names or a function', { fix: '.select("ordinal", "pass")' });
+      fields.forEach(f => requireString(f, 'select field', '.select("ordinal", "pass")'));
+      const heads = fields.map(f => f.split('.')[0]);
       // A projection is a plain row set: its records are no longer events, measurements or changes.
       return new Rows('rows', this._label + '.select(' + fields.join(', ') + ')',
-        (ctx, visit) => self._each(ctx, r => visit(project(self._plain(r, fields), fields, self._what()))),
-        { unit: this._unit(), what: this._what() + ' projection', parent: this });
+        (ctx, visit) => self._each(ctx, r => {
+          const rec = self._plain(r, heads), out = {};
+          fields.forEach(f => { out[f] = rowField(rec, f, ctx, info, what); });
+          return visit(out);
+        }),
+        { unit: this._unit(), what: what + ' projection', parent: this });
     }
     table() { return this.select.apply(this, arguments); }
     // Guidance for shapes that belong to other plan kinds (they throw with the right chain).
@@ -55,6 +88,7 @@
     one() { return this._pick('one'); }
     _pick(mode) { return new PickPlan(this, mode); }
     list(options) { return runPlan(this, options).rows; }
+    _unavailableResult(u) { return Object.assign({ kind: 'rows', of: this._label, unit: this._unit() }, u, { count: 0, rows: [] }); }
     _eval(ctx) {
       const all = this._collect(ctx), shown = all.slice(0, ctx.maxRows).map(r => this._plain(r));
       const out = { kind: 'rows', of: this._label, unit: this._unit(), count: all.length, rows: shown };
@@ -82,6 +116,7 @@
   }
   class CountPlan extends Plan {
     constructor(rows) { super('count', rows._label + '.count()'); this._rows = rows; }
+    _unavailableResult(u) { return Object.assign({ kind: 'count', value: null, unit: this._rows._unit(), of: this._rows._label }, u); }
     _eval(ctx) {
       const rows = this._rows._collect(ctx);
       const out = { kind: 'count', value: rows.length, unit: this._rows._unit(), of: this._rows._label };

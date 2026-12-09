@@ -130,16 +130,28 @@
       if (this.kind === 'int' && (typeof v !== 'number' || v % 1 !== 0 || (this.min !== undefined && v < this.min) || (this.max !== undefined && v > this.max)))
         throw QueryError('badBinding', 'binding ' + this.name + '=' + JSON.stringify(v) + ' must be an integer in ' + this.min + '..' + this.max);
       if (this.kind === 'choice' && this.choices.indexOf(v) < 0) throw unknownName('badBinding', 'binding for ' + this.name, v, this.choices);
+      if ((this.kind === 'text' || this.kind === 'regex') && typeof v !== 'string')
+        throw QueryError('badBinding', 'binding ' + this.name + '=' + JSON.stringify(v) + ' must be a string');
+      if (this.kind === 'regex') {
+        try { new RegExp(v); } catch (err) { throw QueryError('badBinding', 'binding ' + this.name + '=' + JSON.stringify(v) + ' is not a regular expression: ' + err.message); }
+      }
+      if (this.kind === 'bool' && typeof v !== 'boolean') throw QueryError('badBinding', 'binding ' + this.name + '=' + JSON.stringify(v) + ' must be true or false');
       return v;
     }
     toJSON() { return { param: this.name, kind: this.kind, min: this.min, max: this.max, choices: this.choices, default: this.default }; }
   }
+  // A parameter's default is checked like a binding, so a control never starts on a value the plan refuses.
+  function checkedParam(p) { if (p.hasDefault) p.check(p.default); return p; }
   const param = {
-    int(name, spec) { return new Param('int', name, spec || {}); },
+    int(name, spec) { return checkedParam(new Param('int', name, spec || {})); },
     choice(name, choices, spec) {
       if (!Array.isArray(choices) || !choices.length) throw QueryError('badArgument', 'q.param.choice(name, [values]) needs a non-empty array');
-      return new Param('choice', name, Object.assign({}, spec || {}, { choices }));
+      return checkedParam(new Param('choice', name, Object.assign({}, spec || {}, { choices })));
     },
+    // regex: bound as a string, compiled when the plan runs; text: any string; bool: true or false.
+    regex(name, spec) { return checkedParam(new Param('regex', name, spec || {})); },
+    text(name, spec) { return checkedParam(new Param('text', name, spec || {})); },
+    bool(name, spec) { return checkedParam(new Param('bool', name, spec || {})); },
   };
   function readParam(ctx, p) {
     const name = typeof p === 'string' ? p : p && p.name;

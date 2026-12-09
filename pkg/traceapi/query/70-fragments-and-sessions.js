@@ -58,32 +58,71 @@
   };
 
   // ───────────────────────── fragments (scoped extensions) ─────────────────────────
+  // q.fragment("name.vN").on(target, { member: (handle, …args) => … }).fields(target, { field: row => value }).doc(…)
+  // Methods run when called (build time) and receive the handle; fields run inside q.run, once per row, and are
+  // readable in specs, select and lambdas. A fragment is immutable: each call returns a new one (design-doc 02 §4.6).
+  const HANDLE_NOUNS = ['archive', 'variant', 'function', 'stage', 'site'];
+  const ROW_NOUNS = ['stage', 'node', 'site', 'event'];
+  // "v8.function" → { domain: "v8", noun: "function" }; "event.ic" → { noun: "event", kind: "ic" }; "irFunction" is
+  // the name of an LLVM function before domains ("llvm.function").
+  function parseTarget(target, nouns, what) {
+    requireString(target, what + ' target', '.on("function", { … })');
+    if (target === 'irFunction') return { target, domain: 'llvm', noun: 'function', kind: null };
+    const parts = target.split('.');
+    let domain = null;
+    if (parts.length > 1 && nouns.indexOf(parts[0]) < 0) domain = parts.shift();
+    const noun = parts.shift(), kind = parts.length ? parts.join('.') : null;
+    const valid = nouns.concat(nouns.map(n => '<domain>.' + n)).concat(nouns.indexOf('event') >= 0 ? ['event.<kind>', '<domain>.event.<kind>'] : []);
+    if (nouns.indexOf(noun) < 0 || (kind !== null && noun !== 'event')) throw unknownName('unknownTarget', what + ' target', target, valid);
+    if (domain !== null && !DOMAINS.has(domain)) throw unknownName('unknownTarget', what + ' target domain', domain, Array.from(DOMAINS.keys()));
+    return { target, domain, noun, kind };
+  }
   class Fragment {
-    constructor(name, target, members) {
-      this.name = name; this.target = target; this.members = members;
+    constructor(name, methods, fields, doc) {
+      this.name = name;
       const m = /\.v(\d+)$/.exec(name); this.version = m ? Number(m[1]) : null;
+      this._methods = methods; this._fields = fields; this._doc = doc || null;
+      // The first method target, as before fragments had several: fn.with(fragment) reads these.
+      this.target = methods.length ? methods[0].target : null;
+      this.members = methods.length ? methods[0].members : {};
     }
-    toJSON() { return { fragment: this.name, version: this.version, on: this.target, members: Object.keys(this.members) }; }
+    on(target, members) {
+      const t = parseTarget(target, HANDLE_NOUNS, 'fragment');
+      if (!isPlainObject(members) || !Object.keys(members).length) throw QueryError('badArgument', 'on(target, { name: (handle, …args) => … }) needs members');
+      Object.keys(members).forEach(k => { if (typeof members[k] !== 'function') throw QueryError('badArgument', 'fragment member ' + k + ' must be a function of the handle'); });
+      return new Fragment(this.name, this._methods.concat([Object.assign(t, { members })]), this._fields, this._doc);
+    }
+    fields(target, fields) {
+      const t = parseTarget(target, ROW_NOUNS, 'fragment field');
+      if (!isPlainObject(fields) || !Object.keys(fields).length) throw QueryError('badArgument', 'fields(target, { name: row => value }) needs fields');
+      Object.keys(fields).forEach(k => { if (typeof fields[k] !== 'function') throw QueryError('badArgument', 'fragment field ' + k + ' must be a function of a row'); });
+      return new Fragment(this.name, this._methods, this._fields.concat([Object.assign(t, { fields })]), this._doc);
+    }
+    doc(spec) {
+      if (spec === undefined) return resolveDoc(this, {});
+      return new Fragment(this.name, this._methods, this._fields, checkDocSpec(spec));
+    }
+    toJSON() {
+      const out = { fragment: this.name, version: this.version };
+      if (this._methods.length === 1 && !this._fields.length) { out.on = this.target; out.members = Object.keys(this.members); return out; }
+      out.methods = this._methods.map(m => ({ on: m.target, members: Object.keys(m.members) }));
+      out.fields = this._fields.map(f => ({ on: f.target, fields: Object.keys(f.fields) }));
+      return out;
+    }
   }
   function fragment(name) {
     requireString(name, 'q.fragment(name)', 'q.fragment("picocalc.row.v1")');
-    return {
-      on(target, members) {
-        if (target !== 'irFunction') throw unknownName('unknownTarget', 'fragment target', target, ['irFunction']);
-        if (!members || typeof members !== 'object') throw QueryError('badArgument', 'on(target, { name: fn => metric }) needs members');
-        Object.keys(members).forEach(k => { if (typeof members[k] !== 'function') throw QueryError('badArgument', 'fragment member ' + k + ' must be a function of the function handle'); });
-        return new Fragment(name, target, members);
-      },
-    };
+    return new Fragment(name, [], [], null);
   }
   FunctionHandle.prototype['with'] = function (frag) {
-    if (!(frag instanceof Fragment)) throw QueryError('badArgument', 'with(fragment) takes q.fragment(name).on("irFunction", {…})');
-    const self = this, out = { fragment: frag.toJSON() };
-    Object.keys(frag.members).forEach(k => {
+    if (!(frag instanceof Fragment) || !frag._methods.some(m => m.noun === 'function'))
+      throw QueryError('badArgument', 'with(fragment) takes q.fragment(name).on("irFunction", {…})');
+    const self = this, members = frag._methods.filter(m => m.noun === 'function')[0].members, out = { fragment: frag.toJSON() };
+    Object.keys(members).forEach(k => {
       let built = null;
       out[k] = function () {
         if (built === null) {                       // the expansion callback runs once per handle
-          built = frag.members[k](self);
+          built = members[k](expose(self));
           if (built instanceof Metric) built = new Metric(Object.assign({}, built._spec, { label: built._spec.label + ' /* ' + frag.name + '.' + k + ' */' }));
         }
         return built;
@@ -96,8 +135,9 @@
   function planChildren(p) {
     const out = [];
     const add = v => { if (v instanceof Plan && v !== p && out.indexOf(v) < 0) out.push(v); };
-    ['_rows', '_sel', '_measure', '_state', '_pick', '_before', '_after'].forEach(k => add(p[k]));
+    ['_rows', '_sel', '_measure', '_state', '_pick', '_before', '_after', '_right'].forEach(k => add(p[k]));
     if (p._opts && p._opts.parent) add(p._opts.parent);
+    if (typeof p._inputs === 'function') p._inputs().forEach(add);
     if (p._parts) (Array.isArray(p._parts) ? p._parts : Object.keys(p._parts).map(k => p._parts[k])).forEach(add);
     if (p instanceof EventSelection && p._base !== p) add(p._base);
     return out;
@@ -113,7 +153,7 @@
       planChildren(p).forEach(c => { visit(c); node.inputs.push(ids.get(c)); });
     })(plan);
     nodes.forEach(n => n.inputs.forEach(i => { nodes[i - 1].consumers++; }));
-    const sources = nodes.filter(n => n.kind === 'events' && !n.inputs.length).map(n => n.label)
+    const sources = nodes.filter(n => ['events', 'stages', 'sites'].indexOf(n.kind) >= 0 && !n.inputs.length).map(n => n.label)
       .concat(nodes.filter(n => n.kind === 'total').map(n => n.label));
     return { kind: 'explain', root: 1, nodes, shared: nodes.filter(n => n.consumers > 1).map(n => n.id), sources,
       evaluation: 'synchronous; a shared terminal plan is evaluated once per q.run; shared row sources may be re-iterated, but prints, snapshots and metric values come from bounded session caches' };

@@ -61,7 +61,7 @@ trace-repl eval --session "$sid" --code 'f.remarks({kind: "missed"})'
 trace-repl close --session "$sid"
 ```
 
-`examples/capture/run-all.sh` captures `sum.c`, serves it and runs the seven example scripts.
+`examples/capture/run-all.sh` captures `sum.c`, serves it and runs the eight example scripts.
 
 ## Capturing large functions
 
@@ -73,7 +73,7 @@ The binary carries five help pages, embedded from `pkg/doc/`:
 
 | Command | Page |
 | --- | --- |
-| `trace-repl help trace-repl-capture` | Capturing any LLVM run, the offline queries, the capture format, and the seven examples in `examples/capture/` with their outputs. Start here. |
+| `trace-repl help trace-repl-capture` | Capturing any LLVM run, the offline queries, the capture format, and the eight examples in `examples/capture/` with their outputs. Start here. |
 | `trace-repl help trace-repl-user-guide` | Sessions and cells, the evidence model, plans, states, timelines, units and statuses, jobs and results. |
 | `trace-repl help trace-repl-js-api` | The JavaScript API reference: every global, method, result shape, status and error code. |
 | `trace-repl help trace-repl-cli-and-http` | Commands, flags, logging, limits and the HTTP protocol. |

@@ -1,0 +1,171 @@
+{
+  "format": "trace-repl-capture/v1",
+  "name": "sum-g-fixture",
+  "title": "sum_squares of sum.c at O2",
+  "created": "2026-12-09T18:54:00Z",
+  "producer": {
+    "module": "github.com/go-go-golems/trace-repl",
+    "tool": "trace-repl capture",
+    "version": "(devel)"
+  },
+  "variants": {
+    "x86_64-o2": {
+      "compiler": "llvm",
+      "target": "x86_64-unknown-linux-gnu",
+      "level": "O2",
+      "functions": [
+        "sum_squares"
+      ],
+      "print": "after-all",
+      "inputs": [
+        {
+          "path": "sum.c",
+          "sha256": "4fca0bba8166aa7c9b8e2858bf9a30f36146eb13b0f61885ef5b8da9ae661dd3",
+          "bytes": 284
+        }
+      ],
+      "tools": {
+        "clang": "Ubuntu clang version 18.1.3 (1ubuntu1)",
+        "clangPath": "/usr/bin/clang-18",
+        "llc": "Ubuntu LLVM version 18.1.3",
+        "llcPath": "/usr/bin/llc-18",
+        "opt": "Ubuntu LLVM version 18.1.3",
+        "optPath": "/usr/bin/opt-18"
+      },
+      "steps": [
+        {
+          "name": "frontend",
+          "command": [
+            "clang-18",
+            "--target=x86_64-unknown-linux-gnu",
+            "-O2",
+            "-Xclang",
+            "-disable-llvm-passes",
+            "-fno-discard-value-names",
+            "-gline-tables-only",
+            "-ffile-prefix-map=<testdata>=.",
+            "-S",
+            "-emit-llvm",
+            "sum.c",
+            "-o",
+            "input-0.ll"
+          ],
+          "seconds": 0.020579949,
+          "maxRSSKiB": 85872
+        },
+        {
+          "name": "middle",
+          "command": [
+            "opt-18",
+            "-passes=default\u003cO2\u003e",
+            "-print-after-all",
+            "-filter-print-funcs=sum_squares",
+            "-pass-remarks-output=middle-remarks.yaml",
+            "raw.ll",
+            "-o",
+            "final.bc"
+          ],
+          "seconds": 0.068688593,
+          "maxRSSKiB": 64960
+        },
+        {
+          "name": "disassemble",
+          "command": [
+            "llvm-dis-18",
+            "final.bc",
+            "-o",
+            "final.ll"
+          ],
+          "seconds": 0.012035078,
+          "maxRSSKiB": 49408
+        },
+        {
+          "name": "backend",
+          "command": [
+            "llc-18",
+            "-O2",
+            "-print-after-all",
+            "-filter-print-funcs=sum_squares",
+            "-pass-remarks-output=backend-remarks.yaml",
+            "final.bc",
+            "-o",
+            "final.s"
+          ],
+          "seconds": 0.176275031,
+          "maxRSSKiB": 66252
+        }
+      ],
+      "modules": {
+        "assembly": {
+          "path": "x86_64-o2/final.s.gz",
+          "sha256": "e6a126cf98611b327c27881cd3f3cffa8a99290fa41dde538a2e09c9182b12ee",
+          "rawBytes": 12891
+        },
+        "final": {
+          "path": "x86_64-o2/final.ll.gz",
+          "sha256": "1b5ff9783f6df859eb2dfa786fb2b03d21b1d7b5932acbd16219d09786dc431e",
+          "rawBytes": 8236
+        },
+        "initial": {
+          "path": "x86_64-o2/initial.ll.gz",
+          "sha256": "2d954265e6dbe432f16c2fd39971f8e2b5a15e422b817758e5127b0b41829ad1",
+          "rawBytes": 8961
+        }
+      },
+      "streams": {
+        "backend": {
+          "path": "x86_64-o2/backend.log.gz",
+          "sha256": "1dbce751148e0c388130cb2f06f2cfcf4ad9565802cad45454231b8812bc84f3",
+          "rawBytes": 712723,
+          "index": "x86_64-o2/backend.index.json.gz",
+          "dialect": "llvm-legacy-pm",
+          "dumps": 119,
+          "command": [
+            "llc-18",
+            "-O2",
+            "-print-after-all",
+            "-filter-print-funcs=sum_squares",
+            "-pass-remarks-output=backend-remarks.yaml",
+            "final.bc",
+            "-o",
+            "final.s"
+          ]
+        },
+        "middle": {
+          "path": "x86_64-o2/middle.log.gz",
+          "sha256": "21dae0eca0a33f0585200f792efb31bcb498ca42e992cc6ac1bf3668024b629c",
+          "rawBytes": 212895,
+          "index": "x86_64-o2/middle.index.json.gz",
+          "dialect": "llvm-new-pm",
+          "dumps": 118,
+          "command": [
+            "opt-18",
+            "-passes=default\u003cO2\u003e",
+            "-print-after-all",
+            "-filter-print-funcs=sum_squares",
+            "-pass-remarks-output=middle-remarks.yaml",
+            "raw.ll",
+            "-o",
+            "final.bc"
+          ]
+        }
+      },
+      "remarks": {
+        "backend": {
+          "path": "x86_64-o2/backend-remarks.yaml.gz",
+          "sha256": "b4390726203ed6d92f0177be26ecf70eeb2a76f9aa5fd8ff067318be66f12739",
+          "rawBytes": 6787,
+          "count": 12,
+          "note": "the 12 remarks of sum_squares out of 19 the tool wrote"
+        },
+        "middle": {
+          "path": "x86_64-o2/middle-remarks.yaml.gz",
+          "sha256": "3b71962cfcb02a431b88c6f4863a64125c586bcd63c3d9d18fd1b572acd234e3",
+          "rawBytes": 1432,
+          "count": 3,
+          "note": "the 3 remarks of sum_squares out of 6 the tool wrote"
+        }
+      }
+    }
+  }
+}

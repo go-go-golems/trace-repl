@@ -119,7 +119,7 @@ trace-repl eval --session "$sid" --code 'a.comparePasses({left: "x86_64-o2", rig
 trace-repl eval --session "$sid" --code 'f.remarks({kind: "passed"}).map(r => r.message)'
 ```
 
-The seven scripts in `examples/capture/` go further; their outputs are at the end of this page. `examples/capture/run-all.sh` captures `sum.c`, serves it and runs them all.
+The eight scripts in `examples/capture/` go further; their outputs are at the end of this page. `examples/capture/run-all.sh` captures `sum.c`, serves it and runs them all.
 
 ## The capture command
 
@@ -397,6 +397,43 @@ The JavaScript metric parses each print in the session and agrees with `passes` 
  "%wide.load = load <4 x i32>, ptr %4, align 4, !tbaa !5",
  "%wide.load9 = load <4 x i32>, ptr %5, align 4, !tbaa !5"]
 ```
+
+### 08. The query grammar
+
+The same questions as 02, 05 and 06, asked in the grammar every compiler domain shares: stages of a track, nodes counted by a spec, events of one kind, and rows compared by a field (`q.help("grammar")`).
+
+```js
+// The query grammar (stages, nodes, events): what removed the allocas, which passes changed the
+// function on one target only, and the missed optimizations, as one bundle.
+// trace-repl eval --session "$sid" < 08-the-query-grammar.js
+(() => {
+  const fn = a.variant(args.variant ?? "x86_64-o2").function(args.fn ?? "sum_squares");
+  const other = a.variant(args.other ?? "wasm32-o2").function(args.fn ?? "sum_squares");
+  const allocas = q.count(q.nodes({ op: "alloca" }));
+  const changed = f => f.stages("middle").where({ changed: true });
+  return q.run({
+    allocas: fn.stages("middle").measure(allocas).changes().where({ status: "known" }).where(c => c.delta !== 0)
+      .select("stage", "ordinal", "before", "after", "delta"),
+    oneSideOnly: q.compare(changed(fn), changed(other)).matchOn("name").where(r => r.only !== "both").select("name", "only"),
+    missed: fn.events("remark").where({ type: "missed" }).select("pass", "name", "message"),
+  });
+})()
+```
+
+```json
+{"kind": "bundle", "outputs": {
+  "allocas": {"kind": "rows", "unit": "static instruction sites", "count": 1, "rows": [
+    {"stage": "SROAPass", "ordinal": 6, "before": 4, "after": 0, "delta": -4}]},
+  "oneSideOnly": {"kind": "rows", "unit": "keys", "count": 3, "rows": [
+    {"name": "LoopVectorizePass", "only": "left"}, {"name": "LoopLoadEliminationPass", "only": "left"},
+    {"name": "TailCallElimPass", "only": "left"}]},
+  "missed": {"kind": "rows", "unit": "events", "count": 2, "rows": [
+    {"pass": "slp-vectorizer", "name": "NotPossible", "message": "Cannot SLP vectorize list: vectorization was impossible with available vectorization factors"},
+    {"pass": "regalloc", "name": "SpillReloadCopies", "message": "2 virtual registers copies 6.250000e-01 total copies cost generated in function"}]}},
+ "keys": ["allocas", "oneSideOnly", "missed"]}
+```
+
+`allocas` is example 06's question about `alloca` instead of `load`: the stage rows carry `stage` and `track` besides today's change-row fields. `oneSideOnly` is `a.comparePasses` of example 05 as a comparison of two row lists.
 
 ## Troubleshooting
 
