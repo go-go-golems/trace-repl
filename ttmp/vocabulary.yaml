@@ -5,6 +5,16 @@ topics:
       description: Backend services
     - slug: websocket
       description: WebSocket lifecycle & events
+    - slug: v8
+      description: V8 and node's JavaScript engine
+    - slug: javascript
+      description: JavaScript engines and programs
+    - slug: compilers
+      description: Compiler pipelines and their passes
+    - slug: tooling
+      description: Developer tools
+    - slug: llvm
+      description: LLVM pass pipelines
 docTypes:
     - slug: design-doc
       description: Structured rationale and architecture notes
@@ -16,6 +26,8 @@ docTypes:
       description: Ticket landing page
     - slug: skill
       description: Skill documentation (what it's for and when to use it)
+    - slug: log
+      description: Chronological diary of a ticket's work
 intent:
     - slug: long-term
       description: Likely to persist

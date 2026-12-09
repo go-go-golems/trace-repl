@@ -1,0 +1,315 @@
+# Excerpts from the probe and mandel captures (TRACE-002). Regenerate with scripts/01-capture-probe.sh;
+# see the diary, Step 3 and Step 5. node v22.23.5 (V8 12.4.254.21-node.57), x86-64 laptop, 2026-12-09.
+
+## probe2/command.txt
+/home/manuel/.cache/ctk-js/node-v22.23.5-linux-x64/bin/node --no-logfile-per-isolate --logfile=v8.log --log-deopt --log-ic --log-maps --log-feedback-vector --log-function-events --trace-turbo --trace-turbo-path=turbo --trace-turbo-filter=\* --print-bytecode --print-bytecode-filter=\* --trace-deopt-verbose --trace-opt-verbose /tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js 
+
+## probe2/v8.log: record kinds (count, kind)
+   4054 map-details
+   4036 map-create
+   2394 code-creation
+    892 function
+    808 LoadIC
+    505 map
+    455 StoreIC
+    157 KeyedLoadIC
+    119 script
+     96 script-source
+     96 script-details
+     90 code-source-info
+     77 KeyedStoreIC
+     30 new
+     29 delete
+     23 compilation-cache
+      6 StoreInArrayLiteralIC
+      5 feedback-vector
+      4 code-deopt
+      1 v8-version
+      1 v8-platform
+      1 LoadGlobalIC
+      1 heap-capacity
+      1 heap-available
+
+## probe2/v8.log: pt's code, source positions and ICs
+code-creation,JS,9,457109,0x28a9a2b01610,13,pt /tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:2:12,0x3041e6c92588,~
+code-source-info,0x28a9a2b01610,78,48,73,C0O63C5O69C9O65C12O71,,
+function,interpreter,78,48,73,0.102,457115,pt
+function,first-execution,78,48,73,0,457118,pt
+LoadIC,0x28a9a2b01610,457123,2,27,0,1,0x3041e6c92c89,x,,
+LoadIC,0x28a9a2b01615,457125,2,33,0,1,0x3041e6c92c89,y,,
+
+## probe2/v8.log: code-deopt records
+code-deopt,477005,704,0x77265c004840,-1,144,deopt-eager,</tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:6:8>,overflow
+code-deopt,477189,256,0x77265c004640,-1,30,deopt-eager,</tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:1:31>,not a Smi
+code-deopt,495958,896,0x77265c004d00,-1,172,deopt-eager,</tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:8:9>,Insufficient type feedback for generic named access
+code-deopt,606767,512,0x77265c004b00,-1,30,deopt-eager,</tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:1:31>,not a Number or Oddball
+
+## probe2/v8.log: optimized code-creation records of probe.js
+code-creation,JS,12,460845,0x77265c004640,196,add /tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:1:13,0x3041e6c92530,*
+code-creation,JS,12,464003,0x77265c004740,200,pt /tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:2:12,0x3041e6c92588,*
+code-creation,JS,12,476832,0x77265c004840,620, /tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:1:1,0x3041e6c924c8,*
+code-creation,JS,12,481759,0x77265c004b00,404,add /tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:1:13,0x3041e6c92530,*
+code-creation,JS,12,495549,0x77265c004d00,772, /tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:1:1,0x3041e6c924c8,*
+
+## probe2/v8.log: function events of pt
+function,preparse-resolution,78,48,73,0.001,455792,pt
+function,full-parse,78,48,73,0.002,457002,pt
+function,parse-function,78,48,73,0.005,457005,pt
+function,interpreter,78,48,73,0.102,457115,pt
+function,first-execution,78,48,73,0,457118,pt
+function,baseline,78,48,73,0.001,457541,pt
+function,turbofan,78,48,73,3.044,464052,pt
+
+## probe2/v8.log: feedback-vector of pt (
+ expanded)
+feedback-vector,464011,0x3041e6c92d48,5,0x77265c004740,TieringState::kNone,0,0,35020x3041e6c92d49: [FeedbackVector] in OldSpace
+ - map: 0x302b84f80d81 <Map(FEEDBACK_VECTOR_TYPE)>
+ - length: 5
+ - shared function info: 0x3041e6c92589 <SharedFunctionInfo pt>
+ - no optimized code
+ - tiering state: TieringState::kNone
+ - maybe has maglev code: 0
+ - maybe has turbofan code: 0
+ - invocation count: 3502
+ - closure feedback cell array: 0x302b84f839d1: [ClosureFeedbackCellArray] in ReadOnlySpace
+ - map: 0x302b84f80d39 <Map(CLOSURE_FEEDBACK_CELL_ARRAY_TYPE)>
+ - length: 0
+ - elements:
+
+ - slot #0 BinaryOp BinaryOp:SignedSmall {
+     [0]: 1
+  }
+ - slot #1 LoadProperty MONOMORPHIC
+   [weak] 0x3041e6c92c89 <Map[40](HOLEY_ELEMENTS)>: LoadHandler(Smi)(kind = kField\x2C is in object = 1\x2C is double = 0\x2C field index = 3) {
+     [1]: [weak] 0x3041e6c92c89 <Map[40](HOLEY_ELEMENTS)>
+     [2]: 1668
+  }
+ - slot #3 LoadProperty MONOMORPHIC
+   [weak] 0x3041e6c92c89 <Map[40](HOLEY_ELEMENTS)>: LoadHandler(Smi)(kind = kField\x2C is in object = 1\x2C is double = 0\x2C field index = 4) {
+     [3]: [weak] 0x3041e6c92c89 <Map[40](HOLEY_ELEMENTS)>
+     [4]: 2180
+  }
+
+
+## probe2/stdout.txt: --trace-deopt-verbose headers
+[bailout (kind: deopt-eager, reason: overflow): begin. deoptimizing 0x0f33fa3661d9 <JSFunction (sfi = 0x3041e6c924c9)>, 0x28a9a2b02189 <Code TURBOFAN>, opt id 2, bytecode offset 46, deopt exit 9, FP to SP delta 152, caller SP 0x7ffcc58c1e78, pc 0x77265c004a95]
+            ;;; deoptimize at </tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:6:8>
+[bailout (kind: deopt-eager, reason: not a Smi): begin. deoptimizing 0x0f33fa366b01 <JSFunction add (sfi = 0x3041e6c92531)>, 0x28a9a2b01dc1 <Code TURBOFAN>, opt id 0, bytecode offset 2, deopt exit 0, FP to SP delta 32, caller SP 0x7ffcc58c1dc0, pc 0x77265c0046f5]
+            ;;; deoptimize at </tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:1:31>
+[bailout (kind: deopt-eager, reason: Insufficient type feedback for generic named access): begin. deoptimizing 0x0272ac9c3749 <JSFunction (sfi = 0x3041e6c924c9)>, 0x28a9a2b024e1 <Code TURBOFAN>, opt id 4, bytecode offset 66, deopt exit 6, FP to SP delta 152, caller SP 0x7ffcc58c1e78, pc 0x77265c004ff2]
+            ;;; deoptimize at </tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:8:9>
+[bailout (kind: deopt-eager, reason: not a Number or Oddball): begin. deoptimizing 0x0272ac9c3709 <JSFunction add (sfi = 0x3041e6c92531)>, 0x28a9a2b022b1 <Code TURBOFAN>, opt id 3, bytecode offset 2, deopt exit 0, FP to SP delta 32, caller SP 0x7ffcc58c1dc0, pc 0x77265c004c8a]
+            ;;; deoptimize at </tmp/claude-1000/s/183685462892/scratchpad/trace002/probe.js:1:31>
+
+## probe2/stdout.txt: pt's bytecode
+[generated bytecode for function: pt (0x3041e6c92589 <SharedFunctionInfo pt>)]
+Bytecode length: 13
+Parameter count 2
+Register count 1
+Frame size 8
+   63 S> 0x28a9a2b01610 @    0 : 2f 03 00 01       GetNamedProperty a0, [0], [1]
+         0x28a9a2b01614 @    4 : c9                Star0
+   69 E> 0x28a9a2b01615 @    5 : 2f 03 01 03       GetNamedProperty a0, [1], [3]
+   65 E> 0x28a9a2b01619 @    9 : 3b f9 00          Add r0, [0]
+   71 S> 0x28a9a2b0161c @   12 : ae                Return
+Constant pool (size = 2)
+0x28a9a2b015b1: [TrustedFixedArray]
+ - map: 0x302b84f809a9 <Map(TRUSTED_FIXED_ARRAY_TYPE)>
+ - length: 2
+           0: 0x302b84f84d71 <String[1]: #x>
+           1: 0x302b84f84d89 <String[1]: #y>
+
+## scripts/03-ic-join.py probe2 probe.js (unique by IC, function, offset)
+LoadIC         pt     @0   line 2:27 0->1 map 0x3041e6c92c89 key 'x'      | GetNamedProperty a0, [0], [1]
+LoadIC         pt     @5   line 2:33 0->1 map 0x3041e6c92c89 key 'y'      | GetNamedProperty a0, [1], [3]
+LoadIC         (top)  @66  line 8:9 0->1 map 0x03cef0e10b11 key 'log'    | GetNamedProperty r5, [5], [13]
+{'other script': 905, 'outside bytecode': 595, 'joined': 4}
+StoreIC        (top)  @38  line 6:15 0->1 map 0x3041e6c92c89 key 'x'      | DefineNamedOwnProperty r6, [3], [5]
+
+## mandel/stdout.txt: point's bytecode
+[generated bytecode for function: point (0x068503c92621 <SharedFunctionInfo point>)]
+Bytecode length: 92
+Parameter count 3
+Register count 5
+Frame size 40
+  226 S> 0x3dd4ca101640 @    0 : 0c                LdaZero
+         0x3dd4ca101641 @    1 : c9                Star0
+  240 S> 0x3dd4ca101642 @    2 : 0c                LdaZero
+         0x3dd4ca101643 @    3 : c8                Star1
+  253 S> 0x3dd4ca101644 @    4 : 0c                LdaZero
+         0x3dd4ca101645 @    5 : c7                Star2
+  272 S> 0x3dd4ca101646 @    6 : 0d 32             LdaSmi [50]
+  267 E> 0x3dd4ca101648 @    8 : 71 f7 00          TestLessThan r2, [0]
+         0x3dd4ca10164b @   11 : 9e 4e             JumpIfFalse [78] (0x3dd4ca101699 @ 89)
+         0x3dd4ca10164d @   13 : 0b f9             Ldar r0
+  278 E> 0x3dd4ca10164f @   15 : 3d f9 02          Mul r0, [2]
+         0x3dd4ca101652 @   18 : c5                Star4
+         0x3dd4ca101653 @   19 : 0b f8             Ldar r1
+  288 E> 0x3dd4ca101655 @   21 : 3d f8 03          Mul r1, [3]
+  283 E> 0x3dd4ca101658 @   24 : 3b f5 01          Add r4, [1]
+         0x3dd4ca10165b @   27 : c5                Star4
+         0x3dd4ca10165c @   28 : 0d 04             LdaSmi [4]
+  293 E> 0x3dd4ca10165e @   30 : 73 f5 04          TestLessThanOrEqual r4, [4]
+         0x3dd4ca101661 @   33 : 9e 38             JumpIfFalse [56] (0x3dd4ca101699 @ 89)
+  315 S> 0x3dd4ca101663 @   35 : 0b f9             Ldar r0
+  318 E> 0x3dd4ca101665 @   37 : 3d f9 07          Mul r0, [7]
+         0x3dd4ca101668 @   40 : c5                Star4
+         0x3dd4ca101669 @   41 : 0b f8             Ldar r1
+  328 E> 0x3dd4ca10166b @   43 : 3d f8 08          Mul r1, [8]
+  323 E> 0x3dd4ca10166e @   46 : 3c f5 06          Sub r4, [6]
+         0x3dd4ca101671 @   49 : c5                Star4
+         0x3dd4ca101672 @   50 : 0b 03             Ldar a0
+  333 E> 0x3dd4ca101674 @   52 : 3b f5 05          Add r4, [5]
+         0x3dd4ca101677 @   55 : c6                Star3
+  343 S> 0x3dd4ca101678 @   56 : 0d 02             LdaSmi [2]
+         0x3dd4ca10167a @   58 : c5                Star4
+         0x3dd4ca10167b @   59 : 0b f9             Ldar r0
+  350 E> 0x3dd4ca10167d @   61 : 3d f5 0a          Mul r4, [10]
+         0x3dd4ca101680 @   64 : c5                Star4
+         0x3dd4ca101681 @   65 : 0b f8             Ldar r1
+  355 E> 0x3dd4ca101683 @   67 : 3d f5 0b          Mul r4, [11]
+         0x3dd4ca101686 @   70 : c5                Star4
+         0x3dd4ca101687 @   71 : 0b 04             Ldar a1
+  360 E> 0x3dd4ca101689 @   73 : 3b f5 09          Add r4, [9]
+         0x3dd4ca10168c @   76 : c8                Star1
+  370 S> 0x3dd4ca10168d @   77 : 19 f6 f9          Mov r3, r0
+  382 S> 0x3dd4ca101690 @   80 : 0b f7             Ldar r2
+         0x3dd4ca101692 @   82 : 53 0c             Inc [12]
+         0x3dd4ca101694 @   84 : c7                Star2
+  258 E> 0x3dd4ca101695 @   85 : 8e 4f 00 0d       JumpLoop [79], [0], [13] (0x3dd4ca101646 @ 6)
+  393 S> 0x3dd4ca101699 @   89 : 0b f7             Ldar r2
+  402 S> 0x3dd4ca10169b @   91 : ae                Return
+Constant pool (size = 0)
+
+## mandel/v8.log: feedback-vector of point (
+ expanded)
+feedback-vector,495050,0x68503c92db8,14,0x7ba42efc4480,TieringState::kNone,0,0,6640x68503c92db9: [FeedbackVector] in OldSpace
+ - map: 0x1235e9500d81 <Map(FEEDBACK_VECTOR_TYPE)>
+ - length: 14
+ - shared function info: 0x068503c92621 <SharedFunctionInfo point>
+ - no optimized code
+ - tiering state: TieringState::kNone
+ - maybe has maglev code: 0
+ - maybe has turbofan code: 0
+ - invocation count: 664
+ - closure feedback cell array: 0x1235e95039d1: [ClosureFeedbackCellArray] in ReadOnlySpace
+ - map: 0x1235e9500d39 <Map(CLOSURE_FEEDBACK_CELL_ARRAY_TYPE)>
+ - length: 0
+ - elements:
+
+ - slot #0 CompareOp CompareOp:SignedSmall {
+     [0]: 1
+  }
+ - slot #1 BinaryOp BinaryOp:Number {
+     [1]: 7
+  }
+ - slot #2 BinaryOp BinaryOp:Number {
+     [2]: 7
+  }
+ - slot #3 BinaryOp BinaryOp:Number {
+     [3]: 7
+  }
+ - slot #4 CompareOp CompareOp:Number {
+     [4]: 3
+  }
+ - slot #5 BinaryOp BinaryOp:Number {
+     [5]: 7
+  }
+ - slot #6 BinaryOp BinaryOp:Number {
+     [6]: 7
+  }
+ - slot #7 BinaryOp BinaryOp:Number {
+     [7]: 7
+  }
+ - slot #8 BinaryOp BinaryOp:Number {
+     [8]: 7
+  }
+ - slot #9 BinaryOp BinaryOp:Number {
+     [9]: 7
+  }
+ - slot #10 BinaryOp BinaryOp:Number {
+     [10]: 7
+  }
+ - slot #11 BinaryOp BinaryOp:Number {
+     [11]: 7
+  }
+ - slot #12 BinaryOp BinaryOp:SignedSmall {
+     [12]: 1
+  }
+ - slot #13 JumpLoop JumpLoop {
+     [13]: [cleared]
+  }
+
+
+## mandel/v8.log: function events of point and run
+function,preparse-resolution,78,204,404,0.017,483804,point
+function,preparse-resolution,78,417,612,0.009,483818,run
+function,full-parse,78,417,612,0.021,484692,run
+function,parse-function,78,417,612,0.03,484700,run
+function,interpreter,78,417,612,0.563,485278,run
+function,first-execution,78,417,612,0,485282,run
+function,full-parse,78,204,404,0.009,485300,point
+function,parse-function,78,204,404,0.015,485305,point
+function,interpreter,78,204,404,0.489,485809,point
+function,first-execution,78,204,404,0,485812,point
+function,baseline,78,204,404,0.063,485890,point
+function,turbofan,78,204,404,8.408,495091,point
+function,turbofan,78,417,612,13.683,509735,run
+
+## scripts/02-turbo-phases.py mandel/turbo/turbo-point-0.json
+function point [204,404) inlinings=0 phases=52
+ 0 graph            V8.TFBytecodeGraphBuilder                  nodes=  60  SpeculativeNumberMultiply +6, NumberConstant +5, Parameter +5, Phi +5, StateValues +4, FrameState +3, SpeculativeNumberAdd +3, Branch +2 …
+ 1 graph            V8.TFInlining                              nodes=  57  Phi -2, EffectPhi -1, HeapConstant +1, Merge -1, Parameter -1, Return +1
+ 2 graph            V8.TFEarlyGraphTrimming                    nodes=  57  
+ 3 graph            V8.TFTyper                                 nodes=  58  TypeGuard +1
+ 4 graph            V8.TFTypedLowering                         nodes=  58  NumberMultiply +6, SpeculativeNumberMultiply -6, NumberAdd +1, NumberLessThan +1, NumberSubtract +1, SpeculativeNumberAdd -1, SpeculativeNumberLessThan -1, SpeculativeNumberSubtract -1
+ 5 graph            V8.TFLoopPeeling                           nodes=  84  NumberMultiply +6, Branch +2, EffectPhi +2, FrameState +2, IfFalse +2, IfTrue +2, LoopExit -2, LoopExitEffect -2 …
+ 6 graph            V8.TFLoadElimination                       nodes=  60  NumberMultiply -8, Branch -2, EffectPhi -2, IfFalse -2, IfTrue -2, Merge -2, Phi -2, NumberAdd -1 …
+ 7 graph            V8.TFEscapeAnalysis                        nodes=  60  
+ 8 graph            V8.TFSimplifiedLowering                    nodes=  71  TypedStateValues +9, StateValues -6, Float64Add +5, NumberConstant -5, CheckedTaggedToFloat64 +4, Float64Mul +4, NumberMultiply -4, SpeculativeNumberAdd -4 …
+ 9 graph            V8.TFGenericLowering                       nodes=  98  ExternalConstant +4, Branch +3, Call +3, EffectPhi +3, IfFalse +3, IfTrue +3, JSStackCheck -3, Load +3 …
+10 graph            V8.TFEarlyOptimization                     nodes=  91  CheckedTaggedToFloat64 -2, Word32Equal -2, ChangeInt31ToTaggedSigned -1, Float64Add +1, Float64Constant -1, Float64Mul -1, Int32Add -1
+11 schedule         schedule
+12 turboshaft_graph V8.TFTurboshaftBuildGraph                  nodes=  69 blocks=15  Constant +14, FloatBinop +10, Goto +8, Branch +5, FrameState +5, Parameter +4, Call +3, DidntThrow +3 …
+17 turboshaft_graph V8.TFTurboshaftMachineLowering             nodes= 120 blocks=27  Constant +12, Goto +8, Change +6, Comparison +6, Load +6, Branch +4, Shift +4, TaggedBitcast +4 …
+22 turboshaft_graph V8.TFTurboshaftStoreStoreElim              nodes= 117 blocks=27  Constant -3
+27 turboshaft_graph V8.TFTurboshaftOptimize                    nodes= 117 blocks=27  
+32 turboshaft_graph V8.TFTurboshaftCodeEliminationAndSimplification nodes= 117 blocks=27  
+37 turboshaft_graph V8.TFTurboshaftDecompressionOpt            nodes= 117 blocks=27  
+42 turboshaft_graph before instruction selection               nodes= 117 blocks=27  
+47 sequence         after instruction selection
+48 sequence         before register allocation
+49 sequence         after register allocation
+50 instructions     code generation
+51 disassembly      disassembly
+
+## scripts/02-turbo-phases.py mandel/turbo/turbo-run-1.json
+function run [417,612) inlinings=1 phases=52
+ 0 graph            V8.TFBytecodeGraphBuilder                  nodes=  83  FrameState +8, NumberConstant +7, StateValues +7, Phi +6, OsrValue +5, Checkpoint +4, HeapConstant +4, JSStackCheck +3 …
+ 1 graph            V8.TFInlining                              nodes= 127  SpeculativeNumberMultiply +6, NumberConstant +3, SpeculativeNumberAdd +3, StateValues +3, Branch +2, EffectPhi +2, FrameState +2, HeapConstant +2 …
+ 2 graph            V8.TFEarlyGraphTrimming                    nodes= 127  
+ 3 graph            V8.TFTyper                                 nodes= 129  TypeGuard +2
+ 4 graph            V8.TFTypedLowering                         nodes= 127  NumberMultiply +8, SpeculativeNumberMultiply -8, NumberAdd +5, SpeculativeNumberAdd -5, NumberDivide +2, NumberLessThan +2, SpeculativeNumberDivide -2, SpeculativeNumberLessThan -2 …
+ 5 graph            V8.TFLoopPeeling                           nodes= 147  NumberMultiply +6, LoopExit -4, LoopExitEffect -4, LoopExitValue -4, NumberAdd +3, Branch +2, EffectPhi +2, FrameState +2 …
+ 6 graph            V8.TFLoadElimination                       nodes= 119  NumberMultiply -8, Phi -3, Branch -2, EffectPhi -2, IfFalse -2, IfTrue -2, Merge -2, Checkpoint -1 …
+ 7 graph            V8.TFEscapeAnalysis                        nodes= 119  
+ 8 graph            V8.TFSimplifiedLowering                    nodes= 138  TypedStateValues +17, StateValues -11, NumberConstant -10, Float64Add +7, Float64Constant +7, NumberAdd -7, Float64Mul +6, NumberMultiply -6 …
+ 9 graph            V8.TFGenericLowering                       nodes= 179  Branch +5, Call +5, EffectPhi +5, IfFalse +5, IfTrue +5, JSStackCheck -5, Load +5, Merge +5 …
+10 graph            V8.TFEarlyOptimization                     nodes= 171  Word32Equal -4, Float64Div -2, CheckedTaggedSignedToInt32 -1, EffectPhi -1, Float64Add +1, Float64Constant -1, Float64Mul +1, Int32Add -1
+11 schedule         schedule
+12 turboshaft_graph V8.TFTurboshaftBuildGraph                  nodes= 131 blocks=28  Constant +23, Goto +18, FloatBinop +16, FrameState +11, Branch +9, Phi +7, Load +6, Call +5 …
+17 turboshaft_graph V8.TFTurboshaftMachineLowering             nodes= 195 blocks=35  Constant +24, WordBinop +8, Comparison +6, DeoptimizeIf +6, Goto +6, Projection +6, Change +4, Shift +4 …
+22 turboshaft_graph V8.TFTurboshaftStoreStoreElim              nodes= 166 blocks=31  Constant -21, Goto -4, Comparison -2, DeoptimizeIf -1, WordBinop -1
+27 turboshaft_graph V8.TFTurboshaftOptimize                    nodes= 166 blocks=31  
+32 turboshaft_graph V8.TFTurboshaftCodeEliminationAndSimplification nodes= 166 blocks=31  
+37 turboshaft_graph V8.TFTurboshaftDecompressionOpt            nodes= 166 blocks=31  
+42 turboshaft_graph before instruction selection               nodes= 166 blocks=31  
+47 sequence         after instruction selection
+48 sequence         before register allocation
+49 sequence         after register allocation
+50 instructions     code generation
+51 disassembly      disassembly
+
+## scripts/04-ctk-bytecode-join.sh
+point: identical
+run: identical

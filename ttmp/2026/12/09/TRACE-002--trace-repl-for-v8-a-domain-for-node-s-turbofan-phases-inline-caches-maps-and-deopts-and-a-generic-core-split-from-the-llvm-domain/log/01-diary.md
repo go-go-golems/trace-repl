@@ -1,0 +1,557 @@
+---
+Title: Diary
+Ticket: TRACE-002
+Status: active
+Topics:
+    - v8
+    - javascript
+    - compilers
+    - tooling
+DocType: log
+Intent: long-term
+Owners: []
+RelatedFiles:
+    - Path: repo://ttmp/2026/12/09/TRACE-002--trace-repl-for-v8-a-domain-for-node-s-turbofan-phases-inline-caches-maps-and-deopts-and-a-generic-core-split-from-the-llvm-domain/scripts/01-capture-probe.sh
+      Note: The V8 capture every observation comes from
+    - Path: repo://ttmp/2026/12/09/TRACE-002--trace-repl-for-v8-a-domain-for-node-s-turbofan-phases-inline-caches-maps-and-deopts-and-a-generic-core-split-from-the-llvm-domain/scripts/03-ic-join.py
+      Note: The IC to bytecode join prototype
+    - Path: repo://ttmp/2026/12/09/TRACE-002--trace-repl-for-v8-a-domain-for-node-s-turbofan-phases-inline-caches-maps-and-deopts-and-a-generic-core-split-from-the-llvm-domain/sources/01-capture-excerpts.txt
+      Note: Verbatim excerpts of the probe and mandel captures
+ExternalSources: []
+Summary: 'Investigation diary for TRACE-002: the trace-repl survey, the V8 probes on node 22.23.5, V8 12.4''s logging sources, the compiler-toolkit join, and the guide''s writing and delivery.'
+LastUpdated: 2026-12-09T12:30:00-05:00
+WhatFor: How the TRACE-002 guide's facts were obtained, with the exact commands and what failed
+WhenToUse: Before relying on a fact in the guide, or before repeating a capture
+---
+
+# Diary
+
+Steps are chronological. Scratch files are under `/tmp/claude-1000/s/183685462892/scratchpad/trace002/` (abbreviated
+`$S` below); the ticket's `scripts/` regenerate every capture named here.
+
+## Step 1: The request, the skills, and the shape of trace-repl
+
+This ticket is analysis and design only: a guide for building a V8 version of trace-repl, written for a new intern, stored
+in this ticket and delivered to reMarkable. No trace-repl or compiler-toolkit code changes. The first step read the
+skills the coordinator named and surveyed the repository.
+
+### Prompt Context
+
+**User prompt (verbatim):** "ok, create a new docmgr ticket and design-doc in trace-repl itself, for building a V8 version. Create  a detailed analysis / design / implementation guide that is for a new intern, explaining all the parts of the system needed to understand what it is, with prose paragraphs and bullet point sand pseudocode and diagrams and api references and file references. It should be very clear and technical. Store in the ticket and the nupload to remarkable."
+
+**Assistant interpretation:** A docmgr ticket TRACE-002 in the trace-repl repository with one long design document (analysis,
+design, implementation plan) for a `v8` domain beside a generic core split from the LLVM code, grounded in real captures
+on node 22.23.5, plus this diary; upload the guide to reMarkable as a PDF.
+
+**Inferred user intent:** Decide and prepare the extension of trace-repl to V8 so that an intern can start phase 1, and so
+that compiler-toolkit's JavaScript engine (apps/js) can be compared with what TurboFan does with the same bytecode.
+
+**Commit (code):** none (documentation only; Step 8 has the ticket's commit).
+
+### What I did
+
+- Read the skills: ticket-research-docmgr-remarkable (with phase-checklists, writing-style, deliverable-checklist,
+  workflow-tooling), docmgr, diary (investigation-entry), remarkable-upload (with references/remarkable.md),
+  textbook-authoring.
+- Read trace-repl's `AGENT.md`, `README.md`, the TRACE-001 index and design doc, and `.ttmp.yaml` (docmgr root `ttmp`).
+- `find . -name "*.go" ! -name "*_test.go" | xargs wc -l` → 10,340 lines of non-test Go (17,349 with tests). The query
+  language is JavaScript: `pkg/traceapi/query/*.js`, 2,738 lines in ten files, plus `compiler.js`, `repo.js`, `rv32.js`,
+  `stats.js` and `tracerepl/results.js`.
+- Read, in full or the parts cited in the guide: `pkg/traceplugin/plugin.go`, `pkg/traceapi/install.go`,
+  `pkg/tracearchive/{manifest,label,archive,summary,remarks}.go`, `pkg/tracecapture/capture.go` (Options, Capture,
+  the start of captureVariant, storeStream), `pkg/tracerepl/service.go` (Cell, Result, Installer, Service, New),
+  `cmd/trace-repl/serve.go`, `pkg/picocalc/picocalc.go`, `pkg/traceapi/query/65-passes-remarks-capture.js`, and the
+  header comments of the other query files.
+
+### Why
+
+- The guide must describe the current architecture from the code, with file and line references, before proposing the
+  split.
+
+### What worked
+
+- The architecture is already close to the proposed split: `traceplugin.Plugin` (plugin.go:14-23) is a boundary for
+  session globals, and the manifest already has a `generic` stream dialect (manifest.go:27) whose index entries name
+  their own pass and function.
+
+### What didn't work
+
+- No failures in this step.
+
+### What I learned
+
+- The coordinator's "about 10,000 lines of Go" is the non-test count (10,340). The JavaScript query library is a third
+  of the query side and must be counted in the split.
+
+### What was tricky to build
+
+- Nothing was built in this step.
+
+### What warrants a second pair of eyes
+
+- The classification of `query/*.js` files as generic or LLVM-specific (guide §4.5) rests on each file's header comment
+  and a grep for LLVM syntax, not a line-by-line reading. Phase 1 must confirm it.
+
+### What should be done in the future
+
+- N/A.
+
+### Code review instructions
+
+- Start at `pkg/traceplugin/plugin.go`, `pkg/traceapi/install.go`, `pkg/tracearchive/manifest.go`, `cmd/trace-repl/serve.go`.
+
+### Technical details
+
+- trace-repl at `f51aa55` (main = origin/main when the branch was made).
+
+## Step 2: A real trace-repl session for the guide's first section
+
+The guide opens with what trace-repl does today, shown with real output. The installed binary
+(`/home/manuel/go/bin/trace-repl`) and the repository's 128 KB test capture (`pkg/tracearchive/testdata/capture-sum`) were
+enough; no LLVM run was needed.
+
+### Prompt Context
+
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Show the LLVM use with real commands and output.
+**Inferred user intent:** An intern must see what the tool answers before reading how.
+**Commit (code):** none.
+
+### What I did
+
+```sh
+cd trace-repl
+trace-repl passes -a pkg/tracearchive/testdata/capture-sum --variant x86_64-o2 -f sum_squares \
+  --output-fields ordinal,pass,instructions,delta
+A=127.0.0.1:38911
+trace-repl serve --archive pkg/tracearchive/testdata/capture-sum --addr $A --results $S/results &
+sid=$(trace-repl open --addr $A)
+trace-repl eval --addr $A --session "$sid" --code 'f = a.variant("x86_64-o2").function("sum_squares")'
+trace-repl eval --addr $A --session "$sid" --code 'f.passes().filter(r => r.delta["op:alloca"] || r.delta.vector).map(r => ({ordinal: r.ordinal, pass: r.pass, instructions: r.instructions, delta: r.delta}))'
+trace-repl eval --addr $A --session "$sid" --code 'a.comparePasses({left: "x86_64-o2", right: "wasm32-o2", function: "sum_squares"}).filter(r => r.only !== "both").map(r => r.pass + " " + r.only)'
+trace-repl eval --addr $A --session "$sid" --code 'a.variant("wasm32-o2").function("sum_squares").remarks({kind: "missed"}).map(r => r.pass + ": " + r.message).slice(0, 3)'
+trace-repl close --addr $A --session "$sid"
+```
+
+### What worked
+
+- `passes`: ordinal 6 SROAPass `op:load -7, op:store -6, intrinsics -4, op:alloca -4, op:call -4, op:phi +2`; ordinal 19
+  InlinerPass `op:call -1, op:mul +1`.
+- The session: `f.passes()` rows for SROAPass (ordinal 6, 13 instructions) and LoopVectorizePass (ordinal 89, 46
+  instructions, `vector: 10`); `comparePasses` → `["TailCallElimPass left","LoopVectorizePass left","LoopLoadEliminationPass left"]`;
+  the wasm32 missed remarks begin with `loop-vectorize: the cost-model indicates that vectorization is not beneficial`.
+- Server log: `verified pass-dump streams against the manifest and indexes bytes=1398043 ... streams=4 variants=["wasm32-o2","x86_64-o2"]`.
+
+### What didn't work
+
+- No failures.
+
+### What I learned
+
+- `comparePasses` returns `only: "left"|"right"|"both"|"neither"`; filtering `!== "both"` left only `left` rows here.
+
+### What was tricky to build
+
+- Port 38911 was chosen to stay clear of other agents' services; the server was stopped with `pkill -f` on its exact
+  command line.
+
+### What warrants a second pair of eyes
+
+- Nothing.
+
+### What should be done in the future
+
+- N/A.
+
+### Code review instructions
+
+- Re-run the commands above from the repository root.
+
+### Technical details
+
+- The fixture's manifest: format `trace-repl-capture/v1`, name `sum-fixture`, variant `x86_64-o2` with `compiler: llvm`,
+  steps `frontend, middle, disassemble, backend`, middle stream dialect `llvm-new-pm`, 118 dumps, 189,519 raw bytes.
+
+## Step 3: The first V8 probe, with the coordinator's flags
+
+The coordinator's probe was reproduced exactly: a program with `add(a,b)`, `pt(o)` reading `o.x + o.y`, a 200,000-step
+loop and a final string call, run with `--trace-turbo --trace-turbo-filter=add --trace-deopt-verbose --log-ic --log-maps
+--logfile=v8.log`. It confirmed most of the coordinator's facts and corrected three.
+
+### Prompt Context
+
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Reproduce the probe and show real output; find out why `--logfile` was not honoured.
+**Inferred user intent:** The guide must not repeat unverified claims.
+**Commit (code):** none.
+
+### What I did
+
+```sh
+N=~/.cache/ctk-js/node-v22.23.5-linux-x64/bin/node
+$N --version                                              # v22.23.5
+$N -p 'process.versions.v8'                               # 12.4.254.21-node.57
+$N -p 'process.config.variables.v8_enable_maglev'         # 0
+$N -p 'process.config.variables.v8_enable_object_print'   # 1
+$N --v8-options | grep -A1 -E '^\s+--(logfile|logfile-per-isolate|log-feedback-vector|maglev|...)( |$)'
+cd $S/probe1
+$N --trace-turbo --trace-turbo-filter=add --trace-deopt-verbose --log-ic --log-maps --logfile=v8.log ../probe.js \
+  > stdout.txt 2> stderr.txt
+```
+
+(`probe.js` is in this ticket's `sources/`.)
+
+### What worked
+
+- Files: `isolate-0x33965000-2113144-v8.log` (16.8 MB), `turbo-add-0.json` (300 KB), `turbo-add-3.json` (499 KB),
+  `turbo-2113144-0.cfg` (164 bytes: two `begin_compilation` headers), `turbo-2113144-any.cfg` (0 bytes). The run took
+  0.49 s.
+- `turbo-add-0.json` has top-level keys `function, phases, nodePositions, sources, inlinings, bytecodeSources` and **52
+  phase entries**, which are not 52 phases: 11 `graph` phases (V8.TFBytecodeGraphBuilder … V8.TFEarlyOptimization), one
+  `schedule`, 7 `turboshaft_graph` phases each followed by 4 `turboshaft_custom_data` entries (Properties, Types,
+  Representations, Use Count), 3 `sequence`, one `instructions` (`code generation`) and one `disassembly`.
+- `bytecodeSources` holds the function's bytecode: `[{"offset": 0, "disassembly": "Ldar a1"}, {"offset": 2,
+  "disassembly": "Add a0, [0]"}, {"offset": 5, "disassembly": "Return"}]`.
+- v8.log record counts: 3984 map-details, 3966 map-create, 2397 code-creation, 478 StoreIC, 435 map, 150 LoadIC,
+  93 code-source-info, 32 script-source, 8 KeyedLoadIC, 1 LoadGlobalIC, plus new/delete/heap records. No `code-deopt`
+  (`--log-deopt` was not given) and no `KeyedStoreIC`.
+- Four deopts in stdout (`--trace-deopt-verbose` writes to stdout): top-level `overflow` (opt id 2, bytecode offset 46),
+  `add` `not a Smi` (opt id 0, offset 2), top-level `Insufficient type feedback for generic named access` (opt id 4,
+  offset 66), `add` `not a Number or Oddball` (opt id 3, offset 2).
+- The first twenty StoreIC records at line 6:15 have states `X,X` (no feedback vector yet), then `0,1`.
+
+### What didn't work
+
+- The log was not written to `v8.log` but to `isolate-0x33965000-2113144-v8.log`. Cause (Step 4): `--logfile-per-isolate`
+  defaults to true and inserts `isolate-<address>-<pid>-` before the file name.
+- Counting record kinds with a glob kept in a variable: `L=isolate-*-v8.log; cut -d, -f1 $L` →
+  `cut: 'isolate-*-v8.log': No such file or directory` (zsh does not expand a glob stored in a parameter). Fixed with
+  `L=$(ls isolate-*-v8.log)`.
+
+### What I learned
+
+- The coordinator's "52 phases" are 52 phase *entries*; 23 are graphs a phase produced, 28 are Turboshaft side tables,
+  the rest are schedule, sequences, code and disassembly.
+- The phase `type` values are `graph`, `schedule`, `turboshaft_graph`, `turboshaft_custom_data`, `sequence`,
+  `instructions` and `disassembly`, not only the four the brief listed.
+- The first deopt is not the string call: the sum `s` passes 2^31 and the top-level function's `Add` with SignedSmall
+  feedback deopts with `overflow`; then `add` deopts because `s` is no longer a Smi. The string call causes the fourth.
+
+### What was tricky to build
+
+- Nothing.
+
+### What warrants a second pair of eyes
+
+- Why the second capture (Step 5) has no `X,X` records was not investigated; feedback allocation is lazy
+  (`--lazy-feedback-allocation`, default true) and its timing evidently depends on the other flags.
+
+### What should be done in the future
+
+- N/A.
+
+### Code review instructions
+
+- Re-run with `scripts/01-capture-probe.sh sources/probe.js OUT add` for a comparable run (it adds flags; see Step 5).
+
+### Technical details
+
+- `nodePositions` and `inlinings` were `{}` for `add`. Graph nodes carry `sourcePosition: {scriptOffset, inliningId}`
+  and `origin: {bytecodePosition, reducer, phase}`.
+
+## Step 4: V8 12.4's logging sources
+
+Record formats were read from V8's sources at exactly the version node 22.23.5 contains: node's own copy under
+`deps/v8` at tag `v22.23.5`, fetched read-only into the scratchpad. Its `include/v8-version.h` says 12.4.254.21.
+
+### Prompt Context
+
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Document every record's fields from the sources, not from guesses.
+**Inferred user intent:** A parser written from the guide must be right.
+**Commit (code):** none.
+
+### What I did
+
+```sh
+cd $S/v8src
+for f in src/logging/log.cc src/ic/ic.cc src/execution/isolate.cc src/objects/code-kind.h src/objects/code-kind.cc \
+         src/flags/flag-definitions.h src/logging/log-event-listener.h src/codegen/compiler.cc src/utils/utils.cc \
+         src/objects/shared-function-info.cc src/compiler/graph-visualizer.cc src/compiler/pipeline.cc; do
+  curl -sfL -o $(echo $f | tr / _) "https://raw.githubusercontent.com/nodejs/node/v22.23.5/deps/v8/$f"
+done
+```
+
+### What worked
+
+- `log.cc:1917-1944` ICEvent: `<Keyed?><type>,<pc>,<time>,<line>,<column>,<old>,<new>,<map>,<key>,<modifier>,<slow_reason>`.
+- `isolate.cc:1386-1421` GetAbstractPC: for an unoptimized frame the pc is `GetFirstBytecodeAddress() + GetBytecodeOffset()`;
+  line and column are 1-based.
+- `ic.cc:62-82` the state marks: X no feedback, 0 uninitialized, 1 monomorphic, ^ recompute handler, P polymorphic, N
+  megamorphic, D megadom, G generic. `ic.cc:115-147` TraceIC.
+- `log.cc:1946-1975` MapEvent: `map,<type>,<time>,<from>,<to>,<pc>,<line>,<column>,<reason>,<name or sfi>`;
+  `log.cc:1977-1997` map-create and map-details.
+- `log.cc:1326-1345` the code-creation header `code-creation,<tag>,<kind>,<time>,<start>,<size>,`, then
+  `log.cc:1537-1553` `<name> <script>:<line>:<column>,<sfi>,<marker>`; `code-kind.h` CODE_KIND_LIST (9 interpreted,
+  10 baseline, 11 maglev, 12 turbofan); `code-kind.cc:21-34` the markers `~ ^ + *`.
+- `log.cc:1348-1366` the code-source-info format comment; `log.cc:1368-1430` its writer.
+- `log.cc:1507-1531` feedback-vector: `<time>,<vector>,<length>,<code start>,<tiering state>,<maybe maglev>,<maybe
+  turbofan>,<invocation count>`, then, in an OBJECT_PRINT build, the printed vector appended with no separator.
+- `compiler.cc:310-338` LogFunctionCompilation logs a feedback-vector record after every code creation that has a vector.
+- `log.cc:1650-1679` code-deopt: `<time>,<code size>,<code start>,<inlining id>,<script offset>,<kind>,<location>,<reason>`.
+- `log.cc:1745-1758` the function record: `function,<reason>,<script>,<start>,<end>,<time delta>,<time>,<name>`.
+- `log.cc:2174-2228` the log file's name: `isolate-<isolate>-<pid>-` is inserted unless `--no-logfile-per-isolate`.
+- `flag-definitions.h`: `log_ic` and `log_maps` imply `log_code` (lines 2271, 2301); `log_code` weakly implies
+  `log_source_code` and `log_source_position` (2747-2748), which is why code-source-info appeared unasked.
+- `utils.cc:238-268` PassesFilter: one pattern; `*` all, trailing `*` a prefix, leading `-` negation, empty = anonymous
+  functions only.
+- `graph-visualizer.cc:309-331` the Turbolizer file name: `<prefix>-<debug name>-<optimization id>`, or
+  `<prefix>-<sfi address>-<id>` for an anonymous function; spaces and colons replaced.
+
+### What didn't work
+
+- `curl ... deps/v8/src/compiler/turbofan-graph-visualizer.cc` → 404 (in 12.4 the file is `graph-visualizer.cc`).
+- `curl ... src/logging/code-events.h` → failed; `log-event-listener.h` holds LOG_EVENT_LIST.
+
+### What I learned
+
+- `--log-feedback-vector` in node's OBJECT_PRINT build prints every slot's kind, state, maps and hints. That covers most
+  of what phase 4's "patch dumping feedback vectors as JSON" was for.
+
+### What was tricky to build
+
+- Nothing.
+
+### What warrants a second pair of eyes
+
+- The claim that Sparkplug frames also log bytecode-relative pcs rests on `is_unoptimized()` covering baseline frames;
+  not tested with `--always-sparkplug`.
+
+### What should be done in the future
+
+- Phase 2 should add a parser test per record kind using lines from `sources/01-capture-excerpts.txt`.
+
+### Code review instructions
+
+- Fetch the files above and compare with the guide's §2 tables.
+
+### Technical details
+
+- The fetched copies live only in the scratchpad (`$S/v8src/`); they are third-party text and are not committed.
+
+## Step 5: The second probe, with the proposed capture flags, and the IC join
+
+A capture script fixes the flag set the guide proposes and makes every later observation repeatable. Two attempts failed
+before it worked.
+
+### Prompt Context
+
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Verify the join from IC records to bytecode offsets on the probe.
+**Inferred user intent:** The join is the core of the V8 domain; it must be shown to work.
+**Commit (code):** none.
+
+### What I did
+
+- First attempt with `--trace-turbo-filter='add,pt' --print-bytecode-filter='add,pt'`: exit 0, `turbo/` empty.
+- Second attempt with the command kept in a zsh parameter: `cmd="$N --no-logfile-per-isolate ... ../probe.js"; $cmd` →
+  exit 127 (zsh does not split an unquoted parameter, so the whole string was looked up as one command name).
+- Wrote `scripts/01-capture-probe.sh` (bash, flags in an array) and ran `./01-capture-probe.sh probe.js probe2`:
+  `exit 0; 0.61 s 54912 KiB`, `turbo files: 5`, stdout.txt 583,961 bytes, v8.log 18,262,960 bytes.
+- Wrote `scripts/03-ic-join.py`: interpreted `code-creation` records (kind 9) give each bytecode array's start and size;
+  each IC record's pc minus that start is a bytecode offset; the `--print-bytecode` listing gives the instruction.
+
+### What worked
+
+- With `--no-logfile-per-isolate --logfile=v8.log` the log is `v8.log`.
+- Turbo files with filter `*`: `turbo-add-0.json`, `turbo-pt-1.json`, `turbo-0x3041e6c924c8-2.json`, `turbo-add-3.json`,
+  `turbo-0x3041e6c924c8-4.json` (the anonymous top-level function under its SFI address).
+- `pt`'s bytecode array starts at `0x28a9a2b01610` (`code-creation,JS,9,457109,0x28a9a2b01610,13,pt ...:2:12,0x3041e6c92588,~`)
+  and its IC records are `LoadIC,0x28a9a2b01610,...,2,27,0,1,0x3041e6c92c89,x,,` and
+  `LoadIC,0x28a9a2b01615,...,2,33,0,1,...,y,,`: offsets 0 and 5, the two `GetNamedProperty` instructions (feedback slots
+  1 and 3).
+- `03-ic-join.py probe2 probe.js`: `{'other script': 905, 'outside bytecode': 595, 'joined': 4}`; every IC record of the
+  probe's own functions joined.
+- `feedback-vector` records appear right before each `function,turbofan,...` record and print each slot, e.g. pt's
+  `slot #1 LoadProperty MONOMORPHIC ... field index = 3` and `slot #0 BinaryOp BinaryOp:SignedSmall`.
+- `code-deopt,477189,256,0x77265c004640,-1,30,deopt-eager,<.../probe.js:1:31>,not a Smi` matches the bailout header
+  `opt id 0, bytecode offset 2, ... pc 0x77265c0046f5`, and `0x77265c004640` is the start of `add`'s first optimized
+  code (`code-creation,JS,12,460845,0x77265c004640,196,add ...,*`).
+- Bytecode offset 46 of the top-level function is `Add r2, [3]`, which has no source position of its own; code-deopt
+  reports script offset 144 (the preceding `CallUndefinedReceiver1` at 6:8).
+
+### What didn't work
+
+- The two attempts above. Cause of the first: `PassesFilter` takes one pattern (Step 4).
+
+### What I learned
+
+- A capture needs either one run per function filter or `*` with selection afterwards; with `*`, on these programs only
+  the program's own functions reached TurboFan.
+- The program's own stdout (`console.log`) and V8's traces share stdout: mandel's checksum `3854354` is line 8029 of
+  `mandel/stdout.txt`.
+
+### What was tricky to build
+
+- The listing header prints the SFI as a tagged pointer (`0x3041e6c92589`), code-creation prints the untagged address
+  (`0x3041e6c92588`): the join adds 1.
+
+### What warrants a second pair of eyes
+
+- 595 IC records fell outside any logged bytecode array: node's own functions compiled before logging started, or ICs in
+  builtins. They do not concern the program, but the parser must not treat them as errors.
+
+### What should be done in the future
+
+- Phase 2's capture should separate the program's stdout from V8's (guide §5.2).
+
+### Code review instructions
+
+- `scripts/01-capture-probe.sh sources/probe.js OUT && scripts/03-ic-join.py OUT probe.js`.
+
+### Technical details
+
+- Flags: `--no-logfile-per-isolate --logfile=v8.log --log-deopt --log-ic --log-maps --log-feedback-vector
+  --log-function-events --trace-turbo --trace-turbo-path=turbo --trace-turbo-filter=* --print-bytecode
+  --print-bytecode-filter=* --trace-deopt-verbose --trace-opt-verbose`.
+
+## Step 6: compiler-toolkit's side and mandel
+
+The guide's worked example is mandel, the kernel where apps/js is furthest from full node. compiler-toolkit was read
+without changing its checkout.
+
+### Prompt Context
+
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Read apps/js's capture, listing and IR, the CTK-038/CTK-JS-002/CTK-JS-008 documents, and
+capture mandel; verify the join keys.
+**Inferred user intent:** The V8 domain must join to compiler-toolkit's stages.
+**Commit (code):** none.
+
+### What I did
+
+- `ls apps/js` in the compiler-toolkit checkout → `No such file or directory`: the local `main` (36a6904) is behind.
+  `git fetch -q origin main`; `origin/main` is `b50fa0a` and has `apps/js`. Exported read-only with
+  `git archive origin/main apps/js | tar -x -C $S/ctk` (and the CTK-038 and CTK-JS-002 tickets).
+- `apps/js/bench/` is not on origin/main: it is on branch `ctk-js-008/bench` (5cc5441) with the CTK-JS-008 ticket.
+  Exported the same way into `$S/ctk-bench/`.
+- Read `apps/js/README.md`, `src/capture.ts`, `src/driver.cjs`, `src/listing.ts` (header and types), `src/program.ts`
+  (header, function ids), `src/ir.ts` (header: "Each op that V8 gives a feedback slot keeps its number in `slot`. Nothing
+  reads it yet"), `src/translate.ts` (header: values record `b.loc` as `<function id>@<offset>`), `src/lower.ts:239`
+  (`mul: 'GenericMultiply'`), `runtime/generic.rtq:166`, the CTK-038 analysis, the CTK-JS-008 design §1-§5 and the
+  results in its diary.
+- Built the program as the benchmark does (`const N = 900;` then the file): `sources/mandel-900.js`, sha256
+  `f00289a0…`; mandel.js itself `8f191c9c…`.
+- `./01-capture-probe.sh mandel-900.js mandel` → `exit 0; 0.64 s 54484 KiB`, 2 turbo files (`turbo-point-0.json`
+  859 KB, `turbo-run-1.json` 1.5 MB), stdout 572,663 bytes, v8.log 18,249,740 bytes; checksum 3854354.
+- `scripts/02-turbo-phases.py` on both files; `scripts/05-origin-chains.py` on point's multiplies; a one-off Python check
+  of every `Call` node's target in run's `V8.TFEarlyOptimization` graph.
+- `scripts/04-ctk-bytecode-join.sh` runs apps/js's `driver.cjs` (as capture.ts does) and node directly on the same
+  program and diffs one function's listing with addresses masked.
+
+### What worked
+
+- point: `function,turbofan,78,204,404,8.408,495091,point`; run by OSR (`... (target TURBOFAN) OSR ...`); no deopts.
+- point's feedback vector at compile: slots 1-3 and 5-11 `BinaryOp:Number`, slot 4 `CompareOp:Number`, slot 0
+  `CompareOp:SignedSmall`, slot 12 `BinaryOp:SignedSmall` (`k++`), slot 13 `JumpLoop`.
+- run inlined point (`inlinings: {"0": {... "inliningPosition": {"scriptOffset": 562 ...}}}`; the `JSCall` is gone after
+  V8.TFInlining). No graph phase of either function has an `Allocate` node; run's five `Call` nodes call
+  `StackGuardWithGap` (entry) and `HandleNoHeapWritesInterrupts` (loop back edges).
+- point's six `SpeculativeNumberMultiply[Number]` (bytecode offsets 15, 21, 37, 43, 61, 67) → four `NumberMultiply` after
+  V8.TFLoadElimination (offsets 21, 37, 61, 67) → three `Float64Mul` in V8.TFEarlyOptimization; the node from offset 61
+  (`2 * zr`, node #73) is a `Float64Add` there.
+- `04-ctk-bytecode-join.sh`: `point: identical (47 instructions)`, `run: identical (48 instructions)`, and on the probe
+  `pt: identical (5 instructions)`.
+
+### What didn't work
+
+- My first extraction of point's listing kept absolute addresses inside jump operands
+  (`JumpIfFalse [78] (0x25796bf0acf1 @ 89)`), so `diff` reported three differing lines; the script masks `(0x… @ N)` too.
+
+### What I learned
+
+- The CTK-JS-008 diary's "TurboFan runs mandel in 17.5 ms with no allocation in the loop at all" holds in the graphs:
+  the only calls left are stack and interrupt checks.
+- Same V8, same program text: compiler-toolkit's `vm.compileFunction` driver and node's CommonJS loader give the same
+  bytecode for the program's functions. Bytecode offsets and feedback slots are a valid join key.
+
+### What was tricky to build
+
+- The local compiler-toolkit `main` is stale; `git archive` of `origin/main` and of the bench branch avoided touching any
+  checkout or worktree.
+
+### What warrants a second pair of eyes
+
+- The join was verified for three functions of two programs. Programs using features that compiler-toolkit's source
+  recovery refuses are not covered.
+
+### What should be done in the future
+
+- Phase 3: compiler-toolkit emits its stages as JSON (guide §6.3) with `<function id>@<offset>` and `slot` per op.
+
+### Code review instructions
+
+- `scripts/04-ctk-bytecode-join.sh sources/mandel-900.js point <ctk>/apps/js/src/driver.cjs OUT`.
+
+### Technical details
+
+- mandel timings from CTK-JS-008's uu run (its diary): node 17.5 ms, node-sparkplug 220, node-jitless 327, ours 733,
+  ours-wasm 2350; ours/node = 41.98.
+
+## Step 7: Ticket setup
+
+The ticket was created on a new branch, with the vocabulary its topics need.
+
+### Prompt Context
+
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** docmgr ticket TRACE-002 with a design doc and this diary.
+**Inferred user intent:** The work lives in the repository's ticket system.
+**Commit (code):** none yet.
+
+### What I did
+
+```sh
+cd trace-repl && git fetch -q origin && git switch -c trace-002/v8-design origin/main
+docmgr vocab add --category topics --slug v8 ...   # also javascript, compilers, tooling, llvm
+docmgr vocab add --category docTypes --slug log --description "Chronological diary of a ticket's work"
+docmgr ticket create-ticket --ticket TRACE-002 --title "trace-repl for V8: ..." --topics v8,javascript,compilers,tooling
+docmgr doc add --ticket TRACE-002 --doc-type design-doc --title "A V8 domain for trace-repl: analysis, design and implementation guide"
+docmgr doc add --ticket TRACE-002 --doc-type log --title "Diary"
+```
+
+- Copied scripts 01-05 into `scripts/`, and `probe.js`, `mandel-900.js` and `01-capture-excerpts.txt` (18.9 KB of
+  verbatim excerpts) into `sources/`. The full captures (18 MB logs) stay in the scratchpad; the scripts regenerate them.
+
+### What worked
+
+- All commands succeeded.
+
+### What didn't work
+
+- No failures.
+
+### What I learned
+
+- The repository's vocabulary had only the template's topics (chat, backend, websocket); TRACE-001's topics and the
+  `log` doc type were not in it.
+
+### What was tricky to build
+
+- Nothing.
+
+### What warrants a second pair of eyes
+
+- Nothing.
+
+### What should be done in the future
+
+- N/A.
+
+### Code review instructions
+
+- `docmgr doctor --ticket TRACE-002 --stale-after 30`.
+
+### Technical details
+
+- Branch `trace-002/v8-design` from origin/main `f51aa55`.
