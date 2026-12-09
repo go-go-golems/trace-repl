@@ -10,5 +10,5 @@
 - [x] Phase 1: split the generic core from the LLVM domain with no behaviour change (a71c6a6; summaries stay in tracearchive, see diary Step 10) <!-- t:fosf -->
 - [x] Phase 2: the core query surface of design-doc 02, on LLVM, with golden pairs against the legacy names (4b8e936; diary Step 11) <!-- t:zxoy -->
 - [x] Phase 3: the v8 domain on node 22.23.5 (a9cc977, f79464b, 4c30702; diary Step 12) <!-- t:jdlf -->
-- [ ] Phase 4: the ctk domain and joins with compiler-toolkit (blocked: needs compiler-toolkit to write ctk-stages/1, design-doc 01 §6.3) <!-- t:1ghd -->
+- [x] Phase 4: the ctk domain and joins with compiler-toolkit (ec524ef, b59e9b1; compiler-toolkit CTK-JS-TRACE-REPL a36b576..0223a36; diary Step 14) <!-- t:1ghd -->
 - [ ] Phase 5: d8 from source, only if phase 3 shows gaps (not started) <!-- t:ha7c -->

@@ -54,3 +54,11 @@ Phase 3: the v8 domain on node 22.23.5. capture runs a JavaScript program under 
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/v8/model.go — Build: functions, sites, compiles, origin chains, stage records
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/v8/query/82-v8-domain.js — the v8 domain's registration with the grammar and the v8.v1 fragment
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/v8/query_test.go — design facts as golden queries on the fixture
+
+## 2026-12-09
+
+Phase 4: compiler-toolkit's apps/js writes ctk-stages/1 (CTK-JS-TRACE-REPL); pkg/ctk reads it as a third domain, capture --domain ctk adds it to a V8 capture, and the work list joins V8's feedback, TurboFan's nodes and our ops on bytecode sites (ec524ef, b59e9b1)
+
+### Related Files
+
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/ctk/domain.go — the ctk domain

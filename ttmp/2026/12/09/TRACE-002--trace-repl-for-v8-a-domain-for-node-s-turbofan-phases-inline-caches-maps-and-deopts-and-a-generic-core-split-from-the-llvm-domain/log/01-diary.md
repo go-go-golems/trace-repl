@@ -11,6 +11,10 @@ DocType: log
 Intent: long-term
 Owners: []
 RelatedFiles:
+    - Path: repo://pkg/ctk/ctk_test.go
+      Note: 'phase 4: the joined work list and cross-domain checks'
+    - Path: repo://pkg/ctk/model.go
+      Note: 'phase 4: the ctk domain''s model'
     - Path: repo://ttmp/2026/12/09/TRACE-002--trace-repl-for-v8-a-domain-for-node-s-turbofan-phases-inline-caches-maps-and-deopts-and-a-generic-core-split-from-the-llvm-domain/scripts/01-capture-probe.sh
       Note: The V8 capture every observation comes from
     - Path: repo://ttmp/2026/12/09/TRACE-002--trace-repl-for-v8-a-domain-for-node-s-turbofan-phases-inline-caches-maps-and-deopts-and-a-generic-core-split-from-the-llvm-domain/scripts/03-ic-join.py
@@ -1390,3 +1394,114 @@ annotations), and write, commit and push the vault report.
 ### Remaining requirements and next action
 - 1ghd (phase 4): in compiler-toolkit, in its own ticket and worktree from `origin/main`, make apps/js write
   `ctk-stages/1` (design-doc 01 §6.3) with each function's bytecode SHA-256; then `pkg/ctk` in trace-repl.
+
+## Step 14: Phase 4 — the ctk domain, and the work list joined across V8 and compiler-toolkit
+
+Phase 4 joins trace-repl's V8 evidence with what compiler-toolkit's apps/js does to the same bytecode. Its two halves
+live in two repositories. In compiler-toolkit (ticket CTK-JS-TRACE-REPL, branch `ctk-js-trace-repl/stages`, its own
+diary and gates), apps/js writes a `ctk-stages/1` file: each function after each step of its whole-program compiler,
+each op at the bytecode instruction it came from, under the key §5.4 defines. In trace-repl, `pkg/ctk` reads that file
+as a third domain, `capture --domain ctk --ctk-js DIR` adds it to a V8 capture, and a three-way join gives, per
+instruction, V8's feedback, TurboFan's operation and ours.
+
+The keys agree without any change on this side: for mandel-900.js both tools give `#496eb512800b`,
+`point#55160ecf8fad` and `run#59edf467919f`, and every site of every function has the same key and text in both
+domains (jumps aside: V8 appends a run-local target address). The work list on the fixtures reproduces design-doc 01
+§6.4's prediction row by row.
+
+### Prompt Context
+**User prompt (verbatim):** "can we stasrt phase 4?", then "call it CTK-JS-TRACE-REPL" (the compiler-toolkit ticket's
+name). The standing instruction: see Step 9 ("Implement, commit at appropriate intervals and keep a detailed diary").
+**Assistant interpretation:** build both halves of §8.4: the writer in compiler-toolkit under its rules, then `pkg/ctk`,
+the capture path and the joined golden query here.
+**Inferred user intent:** give apps/js's speculation (CTK-JS-003's `speculate.ts`, whose step 9 will read recorded
+feedback) a reference table: what V8 saw and made at each instruction, next to what we make.
+**Commit (code):** compiler-toolkit a36b576, 85b25f0, 0223a36; trace-repl ec524ef, b59e9b1.
+
+### What I did
+- compiler-toolkit (details in its diary, CTK-JS-TRACE-REPL log/01-diary.md Step 1):
+  `apps/js/src/stages.ts` (`recordStages`, the `stages` command), `BytecodeFunction.key` in `program.ts`, refusals with
+  their op's `loc` in `whole.ts`, and two origin calls in `packages/mid` (inline.ts, gcroots.ts). Then each function's
+  instructions (85b25f0) and its `top` flag (0223a36), which `pkg/ctk` needs for sites and for `(top)`.
+- `pkg/ctk`: `model.go` (`ParseFile` checks the file holds together; `Build` labels functions as pkg/v8 does, makes a
+  site per instruction, stages per track with measures `nodes`, `sited`, `blocks`, `op:<op>` and deltas, nodes with
+  `inputs` resolved from arg refs, refused events), `domain.go` (bridge methods `ctkDescribe`, `ctkFunctions`,
+  `ctkStages`, `ctkNodes`, `ctkText`, `ctkEvents`, `ctkSites`; `describe().sameProgram`), `capture.go` (runs
+  `node --conditions=ctk-source <apps/js>/src/cli.ts stages PROGRAM -o stages.json` in a temporary directory, checks
+  the file is of the program by its SHA-256, writes the variant with the checkout's git revision in `Tools`),
+  `query/84-ctk-domain.js` (handles, `core.domain` registration, the `ctk.v1` fragment).
+- `cmd/trace-repl`: `--domain ctk`, `--ctk-js`, `--ctk-node`, `captureCtk`; `serve` registers `ctk.Domain{}`.
+- `pkg/tracearchive/archive.go`: a variant needs a stream or a plain file (was: a stream).
+- `pkg/ctk/testdata/capture-ctk` (166 KB, local paths replaced, README), `pkg/ctk/ctk_test.go` (8 tests),
+  `examples/ctk/` (three scripts, run-all.sh), help page `trace-repl-ctk`, README.
+- design-doc 01 §6.1, §6.3, §6.4 and §8.4 marked as built; task 1ghd checked.
+
+### Why
+- **A stages file, not a live call into compiler-toolkit at query time.** A capture is evidence verified by digests;
+  the file is captured once, with the command and the checkout's revision, like V8's runs.
+- **A third domain rather than fields on the v8 domain.** Our stages are a compiler's stages: the core's grammar
+  (stages, nodes, sites, events) fits them as it fits TurboFan's, and the join needs nothing domain-specific.
+- **`--domain ctk` explicit.** The `.js` extension already means v8; the two are captured separately and merged with
+  `--into`, as design-doc 01 D2 planned.
+- **Plain files alone are a valid variant.** The stream requirement predates plain files (TRACE-002 phase 3 added
+  them); the ctk variant's evidence is one JSON file.
+
+### What worked
+- `capture mandel-900.js --domain ctk --ctk-js …/apps/js --variant mandel.ctk --into <copy of capture-v8>`: 3
+  functions, 3 compiled, stages ign 3, tjs 3, mid 12, stagesBytes 1476033, storedBytes 166494, 5.31 s.
+- The work list (examples/ctk/02-worklist.js), 13 rows; the six multiplies: 15 and 43 have no TurboFan node (common
+  subexpressions of 37 and 21), 21, 37 and 67 are `Float64Mul`, 61 (`2 * zr`) is `Float64Add #73`; ours is a call of
+  `GenericMultiply` at every one. Offsets 8 and 82 (SignedSmall feedback) are `Uint32LessThan #75` and `Int32Add #59`.
+- Cross-domain checks (TestJoinWithV8): keys equal for all three functions; sites 17/47/48 per function with equal
+  texts; 13 ign ops with a feedback slot in `point` and 14 in `run`, each at exactly one V8 site with the same slot.
+- `GOWORK=off go test ./...`: all packages pass; `TRACE_REPL_CTK_JS=… go test -run TestCaptureEndToEnd ./pkg/ctk`
+  passes (3.39 s). `golangci-lint run --new-from-rev=24f078a ./...`: 0 issues. `make glazed-lint`: clean.
+  `examples/ctk/run-all.sh <apps/js>` with fresh captures: three `ok`.
+- A wrong expectation fails (`[16, 143]` changed to `[16, 144]`: `got [16,143] want [16,144]`), so `eq` checks.
+
+### What didn't work
+- `capture … --into …`: `reopen the capture: invalid capture variant "mandel.ctk": names use a-z, 0-9, '.', '_' and
+  '-', and a variant needs at least one stream`. Fixed by accepting files (above).
+- `capture … -o ../../ctk/testdata/capture-ctk --quiet --output json`: glazed's `--output` is also the capture
+  command's own `output` field, so the capture went to `pkg/v8/testdata/json`. Removed it, captured again without it.
+  The collision is pre-existing (`-o` and `--output` name the capture directory); not changed here.
+- `make lint`: 50 issues, all in files this step did not touch (errcheck, nonamedreturns, predeclared, exhaustive,
+  staticcheck in tracecapture, tracearchive, tests); the same 50 with this step's changes stashed. Phases 1–3 used
+  `--new-from-rev`, which reports 0 for this step.
+- In compiler-toolkit, the first inlining test expected `point@21` to grow in mid's `inline`: GenericMultiply is not
+  inlined (too large); GenericAdd is (`@24`: 16 → 143 ops). Recorded in CTK-JS-TRACE-REPL's diary.
+
+### What I learned
+- No change was needed to pkg/v8's key: apps/js's rank order (first source position) is the order pkg/v8 already
+  uses (source start), and both give the top level `#<digest>`.
+- After inlining, GenericAdd's copy in `point` keeps its slow paths as calls: `ToPrimitive` twice, `ToNumber`,
+  `NumberAdd`, `ToString`, `StringAdd` and three `WriteRaw` (`examples/ctk/03-one-instruction.js`: 11 calls at `@24`).
+
+### What was tricky to build
+- **Which op is at which instruction after inlining.** Only the inliner knows which call a copied value came from;
+  without its origin, 94% of `point`'s ops had no site. The fix is in compiler-toolkit's packages/mid and so widens its
+  gates (its checkpoint includes the real-world programs).
+- **Labels across domains.** The join is on keys, but people name functions; `pkg/ctk` applies pkg/v8's label rule
+  (`(top)`, a unique debug name, else the key) so `a.variant("mandel.ctk").function("point")` reads like the v8 side.
+
+### What warrants a second pair of eyes
+- `pkg/tracearchive/archive.go`: the relaxed variant rule. Readers that assume a stream per variant (the LLVM domain,
+  `a.index()`) only see LLVM variants, but a review should confirm nothing iterates every variant's streams expecting one.
+- V8's site texts for jumps keep a run-local address (`JumpIfFalse [78] (0x250faebca069 @ 89)`): pkg/v8 could strip it.
+
+### What should be done in the future
+- compiler-toolkit's checkpoint and its pull request (its coordinator's `pr`); the trace-repl fixture names 0223a36.
+- pkg/v8: drop the run-local address from jump texts.
+- Phase 5 stays conditional.
+
+### Code review instructions
+- `pkg/ctk/model.go` (`ParseFile`, `Build`, `Nodes`), `pkg/ctk/query/84-ctk-domain.js`, `pkg/ctk/ctk_test.go`
+  (`TestJoinWithV8`), `cmd/trace-repl/capture.go` (`captureCtk`), `pkg/tracearchive/archive.go:232`.
+- `GOWORK=off go test ./pkg/ctk ./pkg/doc`; with a compiler-toolkit checkout at `ctk-js-trace-repl/stages`:
+  `TRACE_REPL_CTK_JS=<it>/apps/js GOWORK=off go test -run TestCaptureEndToEnd ./pkg/ctk` and
+  `examples/ctk/run-all.sh <it>/apps/js`.
+
+### Technical details
+- Site key, both domains: `<name>#<sha256(instruction bytes)[:12]>[.<rank>]@<offset>`.
+- ctk stage record: `{track, compile: null, ordinal, name, changed, measures, delta, ref: {file: "stages.json", entry:
+  seq}, variant, function}`; node: `{id, op, label, inputs, site, attrs, ref, block, args}`.

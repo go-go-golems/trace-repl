@@ -1681,7 +1681,9 @@ compiler-toolkit's `apps/js` already keeps the two keys V8's data uses:
 - `npm run js -- trace <program> <mid function> <mid op>` follows a mid value back through tjs and ign to its bytecode
   (`apps/js/README.md`).
 
-What it lacks is an output trace-repl can read: its stages exist in memory and as printed text.
+What it lacked was an output trace-repl can read: its stages existed in memory and as printed text. *As built
+(CTK-JS-TRACE-REPL, compiler-toolkit branch `ctk-js-trace-repl/stages`):* `npm run js -- stages <program> -o FILE`
+writes them, and `pkg/ctk` reads them (§6.3).
 
 ### 6.2 The join
 
@@ -1702,7 +1704,20 @@ but does not need them to be: the digest in every site key already keeps differe
 
 ### 6.3 What compiler-toolkit should emit
 
-*Sketch* of a stage-dump format, `ctk-stages/1`: one JSON file per program, written by apps/js. This is a
+*As built:* the format is CTK-JS-TRACE-REPL's design-doc 01 (`ctk-stages/1`, `apps/js/src/stages.ts`). It differs
+from the sketch below in four ways:
+
+- Stages are a flat list, `{seq, track, name, fn, ops}`, not nested in functions; mid's stages are `lower`, then each of
+  mid's passes that changed the function (the toolkit's `trace` instrument). tjs is the whole-program compiler's
+  `speculate-whole`; there is no separate check-elimination stage on that path.
+- Each function carries its key, computed in apps/js as this document's §5.4 computes it (`BytecodeFunction.key`), not a
+  bare digest, plus `top`, `compiled` and its instructions (offset and text); an op's `site` is already a site key.
+- An op's site is found through `origin` as well as `loc`: mid's inliner and its root stack (gcroots precise mode) now
+  give their ops the call as origin, so after inlining 92% of `point`'s ops have a site (65 of 1122 before).
+- Events are `refused` only (from `speculateWhole`, with the refused op's site); there are no bailouts in the
+  whole-program compiler.
+
+*Sketch* (as first written) of a stage-dump format, `ctk-stages/1`: one JSON file per program, written by apps/js. This is a
 compiler-toolkit change and belongs to a compiler-toolkit ticket, with its own gates.
 
 ```json
@@ -1737,7 +1752,12 @@ events of kinds `refused` and `bailout`.
 
 ### 6.4 Joined queries
 
-*Proposed*, in the grammar of design-doc 02, where a join nests: each left row receives the array of right rows that
+*As built:* `examples/ctk/02-worklist.js` is this query, with `.at("lower")` for `ours` (the call is visible there;
+after inlining GenericAdd and the comparisons are copied in) and the `JumpLoop` slot left out. Its output on the
+fixtures (`trace-repl help trace-repl-ctk`) confirms the prediction below row by row, and adds one: TurboFan made
+`2 * zr` (offset 61) a `Float64Add`.
+
+*Proposed* (as first written), in the grammar of design-doc 02, where a join nests: each left row receives the array of right rows that
 share its key, here its site key (§5.4).
 
 ```js
@@ -1905,6 +1925,12 @@ Tasks:
 
 Validation: on mandel, every ign op with a slot in `point` and `run` has a site key equal to the key of one bytecode
 instruction with the same slot, and the joined table lists the six multiplies of `point` with V8's outcome for each.
+
+*Done* (diary Step 14): compiler-toolkit a36b576, 85b25f0, 0223a36 (gate r3003 PASS, 819 items on x86-64 and
+AArch64); trace-repl ec524ef, b59e9b1. `pkg/ctk`'s TestJoinWithV8 checks both validation items (13 slotted ign ops in
+`point`, 14 in `run`, each at one V8 site with its slot; the work list's six multiplies), and that every site of every
+function has the same key and text in both domains. The digest report is `describe().sameProgram`. Kinds: `refused`
+only (no `bailout`, §6.3).
 
 ### 8.5 Phase 5: d8, if warranted
 
