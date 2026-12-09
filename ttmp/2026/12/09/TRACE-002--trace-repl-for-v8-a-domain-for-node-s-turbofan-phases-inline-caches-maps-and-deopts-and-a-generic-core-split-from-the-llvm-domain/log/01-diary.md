@@ -1485,8 +1485,10 @@ feedback) a reference table: what V8 saw and made at each instruction, next to w
   (`(top)`, a unique debug name, else the key) so `a.variant("mandel.ctk").function("point")` reads like the v8 side.
 
 ### What warrants a second pair of eyes
-- `pkg/tracearchive/archive.go`: the relaxed variant rule. Readers that assume a stream per variant (the LLVM domain,
-  `a.index()`) only see LLVM variants, but a review should confirm nothing iterates every variant's streams expecting one.
+- `pkg/tracearchive/archive.go`: the relaxed variant rule. Checked: `Open`'s and `Merge`'s loops over a variant's
+  streams, and `Streams()` and `Phases()`, iterate the streams there are and accept none; the joined fixture runs the
+  whole core (`a.variants()`, joins, docs) with the ctk variant in it. Code outside tracearchive that indexes
+  `.Streams[...]` is in pkg/v8 and tracecapture, which see only their own variants.
 - V8's site texts for jumps keep a run-local address (`JumpIfFalse [78] (0x250faebca069 @ 89)`): pkg/v8 could strip it.
 
 ### What should be done in the future
