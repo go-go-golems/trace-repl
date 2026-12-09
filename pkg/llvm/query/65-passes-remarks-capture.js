@@ -1,10 +1,6 @@
-  // query/65: pass summaries, optimization remarks, capture metadata and comparisons (one scope with the other files here; install.go joins them in file-name order)
+  // query/65 (llvm domain, pkg/llvm): pass summaries, optimization remarks, capture metadata and comparisons (one scope with the core's files and every domain's; traceapi.Install joins them in file-name order)
   // The host computes these in Go from the verified streams (tracearchive.FunctionTimeline, Remarks): a timeline of a
   // 20,000-line function is a second there and would not fit a cell's deadline as JavaScript parsing every print.
-  function hasBridge(method) { return !!bridge && typeof bridge[method] === 'function'; }
-  function requireBridge(method, what) {
-    if (!hasBridge(method)) throw QueryError('unavailable', what + ' needs a host that provides __trace.' + method + ' (this session has none)');
-  }
   function remarkPhases(variant) { return hasBridge('remarkPhases') ? callBridge('remarkPhases', [variant]) : []; }
   function remarksAvailable() { return index().variants.some(v => remarkPhases(v).length > 0); }
   // Remark pass names (the "Pass:" field) and the pipeline passes that emit them. A remark carries no ordinal, so

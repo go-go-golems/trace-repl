@@ -161,7 +161,7 @@ func TestWorkbookExamples(t *testing.T) {
 	archive := loadArchive(t)
 	study := loadStudy(t)
 	service, err := tracerepl.New(context.Background(), func(vm *goja.Runtime) error {
-		if err := traceapi.Install(vm, archive); err != nil {
+		if err := traceapi.Install(vm, archive, llvmData(t, archive)); err != nil {
 			return err
 		}
 		return traceapi.InstallHardware(vm, study)

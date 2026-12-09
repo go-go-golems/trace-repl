@@ -88,7 +88,7 @@ A session is one goja VM with standard ECMAScript built-ins. It has no `require`
 | `a.comparePasses({left, right, function, phase?, rightFunction?, all?})` | eager | One function in two variants, per pass: `[{pass, left, right, only}]`, where `left` and `right` are that side's `fn.passTotals()` row (or `null`) and `only` is `"left"`, `"right"`, `"both"` or `"neither"` (with `all: true`). Computed by the host. |
 | `a.compareRemarks({left, right, function?, rightFunction?})` | eager | Remark counts by kind, pass and name on both sides: `[{kind, pass, name, left, right, difference}]`, largest difference first. |
 | `a.manifest()` | eager | The capture's `manifest.json` (`null` for a PicoCalc ticket). |
-| `a.stats()` | eager | Counters of the engine's archive bridge: `inflatedBytes`, `moduleLoads`, `profileLoads`, `profileReads`, `streamInflations`, `textReads`. |
+| `a.stats()` | eager | Counters of the engine's archive bridge: `fileBytes`, `fileLoads`, `inflatedBytes`, `moduleLoads`, `profileLoads`, `profileReads`, `streamInflations`, `textReads`. |
 | `a.help()` | eager | Event fields and scope kinds. |
 
 ### Runs

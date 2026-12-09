@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/go-go-golems/glazed/pkg/cmds/values"
 	"github.com/go-go-golems/glazed/pkg/middlewares"
 	"github.com/go-go-golems/glazed/pkg/types"
+	"github.com/go-go-golems/trace-repl/pkg/tracearchive"
 	"github.com/go-go-golems/trace-repl/pkg/tracecapture"
 	"github.com/pkg/errors"
 )
@@ -29,6 +31,8 @@ var _ cmds.GlazeCommand = (*captureCommand)(nil)
 type captureSettings struct {
 	Inputs           []string `glazed:"inputs"`
 	Output           string   `glazed:"output"`
+	Into             string   `glazed:"into"`
+	Domain           string   `glazed:"domain"`
 	Force            bool     `glazed:"force"`
 	Name             string   `glazed:"name"`
 	Title            string   `glazed:"title"`
@@ -73,7 +77,10 @@ See 'trace-repl help trace-repl-capture' for the format, sizes and choices.`),
 				fields.WithHelp("C/C++ sources (.c, .cc, .cpp, .i) or LLVM modules (.ll, .bc); several are linked with llvm-link")),
 		),
 		cmds.WithFlags(
-			fields.New("output", fields.TypeString, fields.WithShortFlag("o"), fields.WithRequired(true), fields.WithHelp("Capture directory to write (must not exist, unless --force)")),
+			fields.New("output", fields.TypeString, fields.WithShortFlag("o"), fields.WithHelp("Capture directory to write (must not exist, unless --force); or give --into")),
+			fields.New("into", fields.TypeString, fields.WithHelp("Existing capture directory to add the new variants to (their names must be new); instead of --output")),
+			fields.New("domain", fields.TypeChoice, fields.WithChoices("auto", "llvm"), fields.WithDefault("auto"),
+				fields.WithHelp("Compiler domain; auto chooses by the inputs' extensions (.c .cc .cpp .cxx .i .ll .bc: llvm)")),
 			fields.New("force", fields.TypeBool, fields.WithDefault(false), fields.WithHelp("Replace an existing capture directory")),
 			fields.New("name", fields.TypeString, fields.WithHelp("Capture name for help and /info (default: the directory name)")),
 			fields.New("title", fields.TypeString, fields.WithHelp("One-line description (default: functions, inputs and levels)")),
@@ -108,6 +115,67 @@ func (c *captureCommand) RunIntoGlazeProcessor(ctx context.Context, parsed *valu
 	if err := parsed.DecodeSectionInto(schema.DefaultSlug, &s); err != nil {
 		return err
 	}
+	if (s.Output == "") == (s.Into == "") {
+		return errors.New("give either --output DIR (a new capture) or --into DIR (an existing capture to add variants to)")
+	}
+	domain, err := captureDomain(s.Domain, s.Inputs)
+	if err != nil {
+		return err
+	}
+	switch domain {
+	case "llvm":
+		return captureLLVM(ctx, s, gp)
+	}
+	return errors.Errorf("no capture runner for domain %q", domain)
+}
+
+// captureDomain chooses the compiler domain from --domain, or from the inputs'
+// extensions when --domain is auto; every input must belong to that domain.
+func captureDomain(flag string, inputs []string) (string, error) {
+	if flag != "" && flag != "auto" {
+		return flag, nil
+	}
+	byExt := map[string]string{".c": "llvm", ".cc": "llvm", ".cpp": "llvm", ".cxx": "llvm", ".i": "llvm", ".ll": "llvm", ".bc": "llvm"}
+	chosen := ""
+	for _, in := range inputs {
+		d, ok := byExt[strings.ToLower(filepath.Ext(in))]
+		if !ok {
+			return "", errors.Errorf("cannot tell the compiler domain of %s from its extension; pass --domain", in)
+		}
+		if chosen != "" && d != chosen {
+			return "", errors.Errorf("inputs of two domains (%s and %s): capture them separately, then add one to the other with --into", chosen, d)
+		}
+		chosen = d
+	}
+	return chosen, nil
+}
+
+// staged runs capture into a new capture directory: --output itself, or for
+// --into a staging directory beside the target whose variants are then merged
+// into it. It returns the directory the user's capture now is.
+func staged(s captureSettings, capture func(output string) error) (string, error) {
+	if s.Into == "" {
+		return s.Output, capture(s.Output)
+	}
+	if st, err := os.Stat(filepath.Join(s.Into, "manifest.json")); err != nil || st.IsDir() {
+		return "", errors.Errorf("--into %s: not a capture (no manifest.json)", s.Into)
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(filepath.Clean(s.Into)), ".trace-repl-capture-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+	out := filepath.Join(stage, "capture")
+	if err := capture(out); err != nil {
+		return "", err
+	}
+	if _, err := tracearchive.Merge(s.Into, out); err != nil {
+		return "", errors.Wrapf(err, "add the new variants to %s", s.Into)
+	}
+	return filepath.Abs(s.Into)
+}
+
+func captureLLVM(ctx context.Context, s captureSettings, gp middlewares.Processor) error {
 	cflags, err := splitShell(s.CFlags)
 	if err != nil {
 		return errors.Wrap(err, "--cflags")
@@ -134,7 +202,13 @@ func (c *captureCommand) RunIntoGlazeProcessor(ctx context.Context, parsed *valu
 	if !s.Quiet {
 		opts.Log = func(format string, args ...any) { fmt.Fprintf(os.Stderr, "capture: "+format+"\n", args...) }
 	}
-	result, err := tracecapture.Capture(ctx, opts)
+	var result *tracecapture.Result
+	dir, err := staged(s, func(output string) error {
+		opts.Output = output
+		var err error
+		result, err = tracecapture.Capture(ctx, opts)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -143,7 +217,7 @@ func (c *captureCommand) RunIntoGlazeProcessor(ctx context.Context, parsed *valu
 	}
 	for _, v := range result.Variants {
 		if err := gp.AddRow(ctx, types.NewRow(
-			types.MRP("capture", result.Dir),
+			types.MRP("capture", dir),
 			types.MRP("variant", v.Variant),
 			types.MRP("target", v.Target),
 			types.MRP("level", v.Level),

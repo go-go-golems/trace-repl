@@ -23,7 +23,7 @@ func loadArchive(t *testing.T) *tracearchive.Archive {
 func session(t *testing.T, a *tracearchive.Archive) *goja.Runtime {
 	t.Helper()
 	vm := goja.New()
-	if err := traceapi.Install(vm, a); err != nil {
+	if err := traceapi.Install(vm, a, llvmData(t, a)); err != nil {
 		t.Fatal(err)
 	}
 	return vm

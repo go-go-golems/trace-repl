@@ -125,7 +125,10 @@ The seven scripts in `examples/capture/` go further; their outputs are at the en
 
 ```text
 trace-repl capture INPUT... -o DIR [-f FUNCTION]... [-t TARGET]... [-O LEVEL]... [options]
+trace-repl capture INPUT... --into DIR [options]
 ```
+
+The inputs' extensions choose the compiler domain (`.c`, `.cc`, `.cpp`, `.cxx`, `.i`, `.ll`, `.bc`: LLVM); `--domain` names it instead. `--into DIR` adds the new variants to an existing capture rather than writing a new one, so one capture can hold several programs, targets or compilers side by side.
 
 For every (target, level) pair, capture runs:
 
@@ -152,6 +155,8 @@ For every (target, level) pair, capture runs:
 | `-j, --jobs N` | Variants captured at once (default 1). |
 | `--clang`, `--opt`, `--llc`, `--llvm-link`, `--llvm-dis` | Tool binaries (default the `-18` names). |
 | `--force` | Replace an existing capture. |
+| `--into DIR` | Add the variants to the capture DIR instead of writing a new one (instead of `-o`). They are captured into a staging directory beside DIR, then moved in; a variant name DIR already has is refused, and DIR is verified again afterwards. |
+| `--domain D` | The compiler domain: `auto` (default: by the inputs' extensions) or `llvm`. |
 | `--keep-work` | Keep the uncompressed tool outputs in `DIR/work`. |
 
 ### Huge functions
@@ -221,9 +226,11 @@ DIR/<variant>/backend.log.gz, backend.index.json.gz
 DIR/<variant>/middle-remarks.yaml.gz, backend-remarks.yaml.gz
 ```
 
-`manifest.json` records, per variant, the compiler, target triple, level, printed functions and print mode, the inputs with their SHA-256, the tool versions, every command with its wall time and peak RSS, and for every file its path, SHA-256 and uncompressed length. Paths are relative to the capture and may not leave it. `serve` inflates every stream before it listens and checks it against the manifest and the index, so a damaged capture fails at startup.
+`manifest.json` records, per variant, the compiler (the domain that reads the variant; `llvm` here), target triple, level, printed functions and print mode, the inputs with their SHA-256, the tool versions, every command with its wall time and peak RSS, and for every file its path, SHA-256 and uncompressed length. Paths are relative to the capture and may not leave it. `serve` inflates every stream before it listens and checks it against the manifest and the index, so a damaged capture fails at startup.
 
 The format is open to other compilers. A stream declares its `dialect`: `llvm-new-pm` (opt), `llvm-legacy-pm` (llc), or `generic`. In a generic stream, every index entry names its own `pass` and, optionally, `function`, and its `header` is the dump's first line verbatim. Another compiler's archiver writes such a variant next to LLVM's, and `passes` and `compare` line the two up by pass name. Phases are named freely; `middle` and `backend` sort first.
+
+A variant may also list plain `files`: gzip files that are not dump streams (another compiler's JSON or logs), each with its path, SHA-256 and uncompressed length. `serve` checks them before it listens too, and a citation into one names the file's key, its digest and an entry the domain defines.
 
 The original PicoCalc capture layout (a docmgr ticket with `various/llvm-pipeline/manifest.json`) still opens unchanged.
 

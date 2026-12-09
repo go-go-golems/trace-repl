@@ -40,7 +40,8 @@ type Manifest struct {
 }
 
 // VariantManifest is one run of one compiler on one input: a target, an
-// optimization level and the streams of pass dumps it produced.
+// optimization level (or another compiler's settings) and the streams of pass
+// dumps and plain files it produced. Compiler names the domain that reads it.
 type VariantManifest struct {
 	Compiler string `json:"compiler"`
 	Target   string `json:"target,omitempty"`
@@ -59,6 +60,10 @@ type VariantManifest struct {
 	Streams map[string]StreamManifest `json:"streams"`
 	// Remarks are optimization-remark YAML files by phase.
 	Remarks map[string]FileSpec `json:"remarks,omitempty"`
+	// Files are plain gzip files that are not pass-dump streams, by key
+	// (for example "turbo/turbo-point-0.json"): evidence a domain parses as a
+	// whole. Absent in LLVM captures.
+	Files map[string]FileSpec `json:"files,omitempty"`
 }
 
 // FileSpec names one gzip file of a capture and the digest and length of its

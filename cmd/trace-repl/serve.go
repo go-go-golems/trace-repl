@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/go-go-golems/trace-repl/pkg/llvm"
 	"github.com/go-go-golems/trace-repl/pkg/picocalc"
 	"github.com/go-go-golems/trace-repl/pkg/traceapi"
 	"github.com/go-go-golems/trace-repl/pkg/tracearchive"
+	"github.com/go-go-golems/trace-repl/pkg/tracedomain"
 	"github.com/go-go-golems/trace-repl/pkg/traceplugin"
 	"github.com/go-go-golems/trace-repl/pkg/tracerepl"
 	"github.com/go-go-golems/trace-repl/pkg/tracerepo"
@@ -25,6 +27,10 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
 )
+
+// domains are the compilers serve reads. Every session gets each domain's
+// bridge methods and query files, whether or not the capture has its variants.
+var domains = []tracedomain.Domain{llvm.Domain{}}
 
 func serve(ctx context.Context, cfg settings) error {
 	logger := log.Logger
@@ -57,6 +63,14 @@ func newService(ctx context.Context, cfg settings, logger zerolog.Logger) (*trac
 	stats := archive.Stats()
 	logger.Info().Str("format", archive.Format()).Strs("variants", archive.Variants()).Interface("streams", stats["streamInflations"]).
 		Interface("bytes", stats["inflatedBytes"]).Dur("elapsed", time.Since(started)).Msg("verified pass-dump streams against the manifest and indexes")
+	var opened []tracedomain.Data
+	for _, d := range domains {
+		data, err := d.Open(archive)
+		if err != nil {
+			return nil, errors.Wrapf(err, "open the %s variants", d.Name())
+		}
+		opened = append(opened, data)
+	}
 	repo, err := openRepo(cfg)
 	if err != nil {
 		return nil, err
@@ -101,7 +115,7 @@ func newService(ctx context.Context, cfg settings, logger zerolog.Logger) (*trac
 	}
 	inputs := inventory{archive: archive, repo: repo, plugins: plugins}
 	return tracerepl.New(ctx, func(vm *goja.Runtime) error {
-		if err := traceapi.Install(vm, archive); err != nil {
+		if err := traceapi.Install(vm, archive, opened...); err != nil {
 			return err
 		}
 		if err := traceapi.InstallRepo(vm, repo); err != nil {

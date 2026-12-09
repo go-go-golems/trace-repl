@@ -48,6 +48,11 @@
   }
 
   // ───────────────────────── bridge ─────────────────────────
+  // Whether the session's host provides a bridge method (domains add theirs: traceapi.Install).
+  function hasBridge(method) { return !!bridge && typeof bridge[method] === 'function'; }
+  function requireBridge(method, what) {
+    if (!hasBridge(method)) throw QueryError('unavailable', what + ' needs a host that provides __trace.' + method + ' (this session has none)');
+  }
   function callBridge(method, args) {
     if (!bridge || typeof bridge[method] !== 'function')
       throw QueryError('noBridge', '__trace.' + method + ' is not available in this session',
