@@ -1551,3 +1551,79 @@ https://github.com/go-go-golems/trace-repl/actions/runs/48411356276/job/14868754
   glazed-lint: clean. Commit 0246f32, pushed.
 - CI on 0246f32: Go Vulnerability Check passes, as do test, CodeQL and TruffleHog. lint, GoSec and Dependency Review
   still fail as on `main` (PR #1's description says why).
+
+## Step 17: Three guides (common, LLVM, V8), each cell checked against the test captures
+
+The help had one user guide, written for the PicoCalc LLVM capture, and two short V8 and ctk pages. I rewrote the user
+guide as the part every domain shares, moved the LLVM and PicoCalc material into an LLVM guide, and wrote a V8 guide
+that explains V8's pipeline on `point` and ends with the join against compiler-toolkit's apps/js. All three are in the
+textbook style the user asked for. A new test, `TestGuideCells`, runs every cell of the guides against the
+repository's test captures and compares its value with the JSON the page shows, so no output in them is copied by
+hand. The guides went to `main` directly, as asked.
+
+### Prompt Context
+**User prompts (verbatim):**
+- "do we have a user-guide that would exlain to a new compiler-toolkit apps/js developer what trace-repl is, how to use
+  it, what it gives them, some concrete exampes, basically a full user-guide? so we aleready have that kind of
+  documentation for trace-repl?"
+- "ok update the documentation, write a v8 sepecific user guide, separate out llvm stuff into its own user guide as
+  well, keep a common ne."
+- "use a textbook authoring style, also add to compiler-toolkit"
+- "push them straight to main on trace-repl, btw"
+
+**Assistant interpretation:** three trace-repl help pages (common, LLVM, V8) in the textbook style, pushed to trace-repl's
+`main` without a PR; and a guide for apps/js developers in compiler-toolkit (CTK-JS-TRACE-REPL's diary, Step 5).
+
+### What I did
+- Branch `trace-002/user-guides` from `origin/main` (d0bdb9c, #1 merged).
+- `pkg/doc/guides_test.go`: a code block starting `// capture: NAME` is a cell; a page's cells run in order in one
+  goja session per capture (`sum` = `pkg/tracearchive/testdata/capture-sum`, `v8` = `pkg/v8/testdata/capture-v8`,
+  `v8+ctk` = the two fixtures merged with `tracearchive.Merge`, as `--into` makes it). A JSON block after a cell must
+  equal the cell's value as the service serializes it (`JSON.stringify`). `TRACE_REPL_UPDATE_GUIDES=1` writes the
+  values instead, laid out as the pages show values.
+- `01-trace-repl-user-guide.md` rewritten (7df69bc): captures and domains, plans, the five nouns per domain, rows and
+  their verbs, measure/changes and the statuses, the same verbs on V8, events, site keys and joins (and the
+  `runLocalKey` refusal), comparisons, bundles, parameters, fragments, docs, notes, refusals and evidence gaps, jobs,
+  results, limits.
+- `08-trace-repl-llvm-guide.md` (c0ab52e): what a capture runs, stage rows, print scopes and loop fragments, per-pass
+  totals, IR metrics with witnesses, states and def-use, value handles, machine properties, remarks, comparisons, and
+  the PicoCalc chapters of the old guide (quoted, not checked here).
+- `09-trace-repl-v8-guide.md` (dd9793f): V8's pipeline, capture, functions and ids, sites, feedback, tiers and
+  compiles, TurboFan's phases, origin chains, one instruction through the phases, inline caches and maps, deopts, the
+  join with apps/js, limits.
+- 8208fa2: the API, CLI, capture and PicoCalc examples pages (and `gen-doc.py`), the v8 and ctk pages and the README
+  point to the guides.
+
+### Why
+- A guide's outputs are what makes it trustworthy; a test that runs each cell keeps them true when the code changes.
+- The LLVM material (states, timelines, loop fragments, profiles) is one domain's; the common guide now holds only
+  what all three domains share.
+
+### What worked
+- `GOWORK=off go test ./...`: all pass; `golangci-lint --new-from-rev=origin/main`: 0 issues; `make logcopter-check`:
+  clean. `trace-repl help` lists the three guides, and `trace-repl help trace-repl-v8-guide` renders.
+
+### What didn't work
+- First drafts stated facts the outputs did not support, found by reading each output against its paragraph:
+  - "Fourteen of opt's prints show one loop": the load measurement's statuses are `{"first": 1, "known": 97,
+    "unavailable": 15, "unknown": 5}`; fifteen.
+  - The listing line quoted from design-doc 01 §2.2 had source position 65; the design doc shows `69 E>`.
+  - "Load elimination removed the copy's redundant multiply" credited the wrong mechanism. V8 12.4.254.21's
+    `src/compiler/pipeline.cc` (fetched from GitHub) shows `LoadEliminationPhase` registering `ValueNumberingReducer`;
+    the guides now say the load-elimination phase merged the equal multiplies by value numbering, after typed
+    lowering made them pure.
+  - "the stage after each run of them is `unknown`" needed the count (five runs), and "`unjoined` … node's own code"
+    was more than the evidence says; both corrected.
+- `add.history()` is a plan of `tier` events only, and `compile` events have no `time`, so sorting tier, compile and
+  deopt events by time does not give their order. The guide explains `add`'s deopts with `feedbackAtCompile` instead.
+- Update mode rewrites every page with cells; `git diff` after each run showed only the intended page changing.
+
+### What I learned
+- TurboFan merges `zr * zr` at offsets 15 and 37 only after typed lowering turns `SpeculativeNumberMultiply` (which
+  has an effect and a check) into `NumberMultiply` (pure), which value numbering may merge.
+- The sum capture's vectorized loop loads `<4 x i32>` twice per iteration (width 4, interleave 2, the `Vectorized`
+  remark), plus the scalar remainder's load: the "+2 loads" of LoopVectorizePass.
+
+### Code review instructions
+- Start with `pkg/doc/guides_test.go`, then read each guide's cells against their outputs.
+- `GOWORK=off go test -run TestGuideCells ./pkg/doc -v`.
