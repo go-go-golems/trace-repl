@@ -18,6 +18,7 @@ var pages = map[string]model.SectionType{
 	"trace-repl-capture":        model.SectionTutorial,
 	"trace-repl-v8":             model.SectionTutorial,
 	"trace-repl-ctk":            model.SectionTutorial,
+	"trace-repl-llvm-guide":     model.SectionTutorial,
 }
 
 // Every page parses, keeps its slug and section type, and has a title and a short description.
