@@ -71,14 +71,16 @@ trace-repl close --session "$sid"
 
 ## Documentation
 
-The binary carries six help pages, embedded from `pkg/doc/`:
+The binary carries nine help pages, embedded from `pkg/doc/`. Three guides explain the tool; the other pages are references and example scripts with their outputs:
 
 | Command | Page |
 | --- | --- |
-| `trace-repl help trace-repl-capture` | Capturing any LLVM run, the offline queries, the capture format, and the eight examples in `examples/capture/` with their outputs. Start here. |
+| `trace-repl help trace-repl-user-guide` | Start here. What every domain shares: captures, sessions and cells, plans, the grammar's nouns and verbs, measuring across stages, joins on site keys, parameters, fragments, evidence gaps, jobs and results. |
+| `trace-repl help trace-repl-llvm-guide` | The LLVM domain: what a capture of clang, opt and llc records, print scopes and loop fragments, which pass changed what, IR metrics with witnesses, remarks, comparisons, and the PicoCalc workbench. |
+| `trace-repl help trace-repl-v8-guide` | The V8 domain: bytecode, feedback, tiers, TurboFan's phases, where every graph node came from, inline caches and maps, deopts, and the join with compiler-toolkit's `apps/js`. |
+| `trace-repl help trace-repl-capture` | Capturing any LLVM run, the offline queries, the capture format, and the eight examples in `examples/capture/` with their outputs. |
 | `trace-repl help trace-repl-v8` | Capturing a JavaScript program under V8: TurboFan's phases, sites, inline caches, maps, feedback and deopts, and the seven examples in `examples/v8/` with their outputs. |
 | `trace-repl help trace-repl-ctk` | Adding compiler-toolkit's apps/js to a V8 capture: its stages per IR, its ops at their bytecode sites, and the three examples in `examples/ctk/` (the work list of V8's feedback, TurboFan's operation and ours) with their outputs. |
-| `trace-repl help trace-repl-user-guide` | Sessions and cells, the evidence model, plans, states, timelines, units and statuses, jobs and results. |
 | `trace-repl help trace-repl-js-api` | The JavaScript API reference: every global, method, result shape, status and error code. |
 | `trace-repl help trace-repl-cli-and-http` | Commands, flags, logging, limits and the HTTP protocol. |
 | `trace-repl help trace-repl-query-examples` | The 25 scripts in `examples/picocalc/` against the PicoCalc capture, each with its real output. |
@@ -108,7 +110,7 @@ GOWORK=off go build ./... && GOWORK=off go test ./...
 make lint logcopter-check
 ```
 
-The tests use a 128 KB capture of `sum.c` in `pkg/tracearchive/testdata/capture-sum`. Tests that need the PicoCalc archive and the ds-js-os repository it came from skip unless `TRACE_REPL_PICOCALC_ROOT` names a ds-js-os checkout. `pkg/tracecapture`'s end-to-end test skips without LLVM 18. `pkg/v8`'s tests use a 280 KB capture of two programs in `pkg/v8/testdata/capture-v8` (its README says how it was made) and check the trace-repl-v8 page's outputs against it; its end-to-end capture skips without node 22.23.5. `pkg/ctk`'s tests join `pkg/ctk/testdata/capture-ctk` (the same program compiled by apps/js) with it and check the trace-repl-ctk page's outputs; its end-to-end capture skips unless `TRACE_REPL_CTK_JS` names a compiler-toolkit apps/js directory. After editing a PicoCalc example script, regenerate its page with `python3 examples/picocalc/gen-doc.py --bin BIN --addr ADDR` against a service on the ROW-IR archive; `pkg/doc/doc_test.go` fails when a script is not quoted verbatim.
+The tests use a 128 KB capture of `sum.c` in `pkg/tracearchive/testdata/capture-sum`. Tests that need the PicoCalc archive and the ds-js-os repository it came from skip unless `TRACE_REPL_PICOCALC_ROOT` names a ds-js-os checkout. `pkg/tracecapture`'s end-to-end test skips without LLVM 18. `pkg/v8`'s tests use a 280 KB capture of two programs in `pkg/v8/testdata/capture-v8` (its README says how it was made) and check the trace-repl-v8 page's outputs against it; its end-to-end capture skips without node 22.23.5. `pkg/ctk`'s tests join `pkg/ctk/testdata/capture-ctk` (the same program compiled by apps/js) with it and check the trace-repl-ctk page's outputs; its end-to-end capture skips unless `TRACE_REPL_CTK_JS` names a compiler-toolkit apps/js directory. `pkg/doc`'s `TestGuideCells` runs every cell of the three guides (a code block that starts with `// capture: NAME`) against these test captures and compares its value with the JSON shown after it; `TRACE_REPL_UPDATE_GUIDES=1 go test -run TestGuideCells ./pkg/doc` rewrites those outputs, and the prose around each must then be read again. After editing a PicoCalc example script, regenerate its page with `python3 examples/picocalc/gen-doc.py --bin BIN --addr ADDR` against a service on the ROW-IR archive; `pkg/doc/doc_test.go` fails when a script is not quoted verbatim.
 
 ## The PicoCalc workbench
 

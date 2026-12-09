@@ -18,7 +18,7 @@ ShowPerDefault: true
 SectionType: GeneralTopic
 ---
 
-This page lists what a trace REPL session offers to JavaScript, global by global. It is a reference: it states each member's arguments, what it returns and what it refuses. It does not argue for the design. For the concepts behind the archive API (plans, states, timelines, statuses and units), read `trace-repl help trace-repl-user-guide`. For complete scripts, read `trace-repl help trace-repl-capture` (a capture of your own) and `trace-repl help trace-repl-query-examples` (the PicoCalc capture). The running service is the final authority: every global and most objects answer `.help()`, and `q.help(topic)` expands each concept.
+This page lists what a trace REPL session offers to JavaScript, global by global. It is a reference: it states each member's arguments, what it returns and what it refuses. It does not argue for the design. For the concepts behind the API, read the guides: `trace-repl help trace-repl-user-guide` (sessions, plans, the grammar, statuses and units), `trace-repl help trace-repl-llvm-guide` (stages, states, timelines and IR metrics over opt and llc) and `trace-repl help trace-repl-v8-guide` (sites, feedback, TurboFan's phases, inline caches and deopts). For complete scripts, read `trace-repl help trace-repl-capture` (a capture of your own) and `trace-repl help trace-repl-query-examples` (the PicoCalc capture). The running service is the final authority: every global and most objects answer `.help()`, and `q.help(topic)` expands each concept.
 
 ## How to read this reference
 
@@ -495,7 +495,8 @@ Refusals are thrown as `QueryError` with the message `[code] message\n  fix: ...
 
 ## See Also
 
-- `trace-repl help trace-repl-user-guide`: plans, states, timelines, units and statuses explained.
+- `trace-repl help trace-repl-user-guide`: sessions, plans, the grammar, units and statuses explained.
+- `trace-repl help trace-repl-llvm-guide`, `trace-repl help trace-repl-v8-guide`: each domain's evidence explained.
 - `trace-repl help trace-repl-query-examples`: these members in 25 complete scripts.
 - `trace-repl help trace-repl-cli-and-http`: commands, flags, limits and HTTP routes.
 - `compiler/typed/rv32/README.md`: the RV32 backend's modules, policies and option switches.

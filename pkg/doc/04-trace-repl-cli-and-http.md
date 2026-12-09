@@ -274,5 +274,6 @@ finally:
 
 - `trace-repl help trace-repl-capture`: capturing a run and the offline queries, with examples.
 - `trace-repl help trace-repl-user-guide`: sessions, cells, jobs and results in context.
+- `trace-repl help trace-repl-llvm-guide`, `trace-repl help trace-repl-v8-guide`: what each domain's captures record.
 - `trace-repl help trace-repl-js-api`: what a cell can call.
 - `trace-repl help trace-repl-query-examples`: scripts to send with `eval`.

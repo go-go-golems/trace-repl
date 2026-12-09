@@ -160,5 +160,7 @@ One `add` in ign and one `generic_binary` in tjs become, in mid, a call of `Gene
 ## See Also
 
 - `trace-repl help trace-repl-v8`: the v8 domain, the other side of every join on this page.
+- `trace-repl help trace-repl-v8-guide`: V8's pipeline explained, ending with this join (chapter 12).
+- compiler-toolkit's `apps/js/docs/trace-repl.md`: the `stages` file and the recipes an `apps/js` developer uses.
 - `trace-repl help trace-repl-js-api`: the query grammar (stages, nodes, sites, events, joins).
 - `trace-repl help trace-repl-capture`: the capture format.

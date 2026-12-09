@@ -1239,6 +1239,7 @@ Most new questions are an edit of one of these scripts. A few habits keep a new 
 
 ## See Also
 
-- `trace-repl help trace-repl-user-guide`: the concepts behind these scripts (plans, states, timelines, units, statuses).
+- `trace-repl help trace-repl-llvm-guide`: the concepts behind these scripts (stages, states, metrics, loop fragments, the PicoCalc workbench).
+- `trace-repl help trace-repl-user-guide`: plans, units and statuses.
 - `trace-repl help trace-repl-js-api`: every method these scripts call, with arguments and result shapes.
 - `trace-repl help trace-repl-cli-and-http`: `eval`, `--arg`, `--job` and the HTTP protocol.

@@ -377,7 +377,7 @@ wasm32 compensates for the missing vectorization with a partial unroll by 4.
   {"ordinal": 89, "pass": "LoopVectorizePass", "before": 1, "after": 3, "delta": 2}]}
 ```
 
-The JavaScript metric parses each print in the session and agrees with `passes` (SROA -7 loads, LoopVectorize +2). `trace-repl help trace-repl-user-guide` explains plans, states and statuses.
+The JavaScript metric parses each print in the session and agrees with `passes` (SROA -7 loads, LoopVectorize +2). `trace-repl help trace-repl-llvm-guide` explains stages, states and loop fragments, and `trace-repl help trace-repl-user-guide` plans and statuses.
 
 ### 07. Reading a print
 
@@ -448,7 +448,8 @@ The same questions as 02, 05 and 06, asked in the grammar every compiler domain 
 
 ## See Also
 
-- `trace-repl help trace-repl-user-guide`: sessions, plans, states, timelines, units and statuses.
+- `trace-repl help trace-repl-llvm-guide`: what an LLVM capture records and how to read it, chapter by chapter.
+- `trace-repl help trace-repl-user-guide`: sessions, plans, the grammar, units and statuses.
 - `trace-repl help trace-repl-js-api`: every global and method.
 - `trace-repl help trace-repl-cli-and-http`: every command, flag and HTTP route.
 - `trace-repl help trace-repl-query-examples`: the 25 PicoCalc example scripts.

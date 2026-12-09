@@ -23,7 +23,7 @@ SectionType: Tutorial
 
 trace-repl reads V8 as it reads LLVM: a capture keeps the evidence a run produced, verified by its digests, and the query grammar (`trace-repl help trace-repl-js-api`, "The query grammar") asks questions of it. A **v8 variant** is one run of one program under one set of V8 flags. Its functions' bytecode instructions are **sites**; each TurboFan compilation's phases are **stages** of three tracks; tier changes, compiles, inline caches, map transitions, feedback slots and deoptimizations are **events** at those sites. Every graph node carries the site it came from, so "which instruction is this multiply" is a field, not a search.
 
-The domain reads the formats of V8 12.4.254.21, the V8 of node v22.23.5, and refuses any other node. This page shows how to capture a program, what the capture holds, and seven questions answered with the scripts in `examples/v8/`.
+The domain reads the formats of V8 12.4.254.21, the V8 of node v22.23.5, and refuses any other node. This page is the reference: how to capture a program, every field of what the capture holds, and seven questions answered with the scripts in `examples/v8/`. `trace-repl help trace-repl-v8-guide` explains V8's pipeline and these records step by step.
 
 ## Capturing a program
 
@@ -300,6 +300,7 @@ Node #77, a machine multiply in the last graph phase, was made by TypedLowering 
 
 ## See Also
 
+- `trace-repl help trace-repl-v8-guide`: V8's pipeline and this domain's records, explained step by step on `point`.
 - `trace-repl help trace-repl-js-api`: the query grammar every domain shares.
 - `trace-repl help trace-repl-capture`: capturing LLVM, the capture format, `--into`.
 - TRACE-002's design documents: the V8 pipeline as this domain reads it (design-doc 01 §2), and the grammar (design-doc 02).
