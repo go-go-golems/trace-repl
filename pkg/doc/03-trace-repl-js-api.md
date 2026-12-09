@@ -272,12 +272,12 @@ The result is `{kind: "comparison", status, before, after, valueType, unit, delt
 
 ## The query grammar
 
-One grammar answers every compiler domain (LLVM now; V8 and compiler-toolkit as they arrive). It has four nouns: a **stage** is a function after one pass, a **node** is an instruction of a stage, a **site** is a source location or a bytecode instruction, and an **event** is a record at a site, such as a remark. Each domain supplies its tracks, event kinds and fields; the verbs are the same everywhere. Today's names above keep their answers, and `q.complete(fn, "")` marks them `llvm.v1`. `q.help("grammar")` is the short version of this section.
+One grammar answers every compiler domain: LLVM and V8 now (`trace-repl help trace-repl-v8`), compiler-toolkit when it arrives. It has four nouns: a **stage** is a function after one pass, a **node** is an instruction of a stage, a **site** is a source location or a bytecode instruction, and an **event** is a record at a site, such as a remark. Each domain supplies its tracks, event kinds and fields; the verbs are the same everywhere. Today's names above keep their answers, and `q.complete(fn, "")` marks them `llvm.v1`. `q.help("grammar")` is the short version of this section.
 
 | Member | Kind | Description |
 | --- | --- | --- |
 | `a.variants({domain}?)` | eager | Adds `domain` to each entry; `{domain: "llvm"}` keeps one domain's variants. |
-| `v.tracks()`, `fn.tracks()` | eager | `{stages: [tracks], events: [kinds]}`. LLVM: tracks `middle` and `backend`, kinds `remark` and `note`. |
+| `v.tracks()`, `fn.tracks()` | eager | `{stages: [tracks], events: [kinds]}`. LLVM: tracks `middle` and `backend`, kinds `remark` and `note`. V8: tracks `turbofan`, `turboshaft` and `codegen`, kinds `tier`, `compile`, `ic`, `map`, `feedback`, `deopt` and `note`. |
 | `fn.stages(track, {follow?})` | plan | Stage rows `{track, compile, ordinal, name, changed, measures, delta, ref}`; LLVM adds `variant`, `function`, `pass`, `header`, `printed`, `first`, `loopPasses` and `scope`. The stages are the events of `fn.timeline(track)` with the host's pass summaries; `measures` holds `nodes` (instructions), `blocks`, `calls` and `op:NAME`. Loop-fragment prints have `null` measures. |
 | `stages.at(name \| ordinal \| param)`, `.first()`, `.last()` | plan | One stage. A name picks its first stage; `.where({name})` lists all. `stage.before` is the previous stage of the track. An unknown name throws `[unknownStage]`. |
 | `stages.names()` | eager | The distinct stage names, in order: choices for a parameter. |

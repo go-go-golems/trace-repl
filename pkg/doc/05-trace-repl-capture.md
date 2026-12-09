@@ -128,7 +128,7 @@ trace-repl capture INPUT... -o DIR [-f FUNCTION]... [-t TARGET]... [-O LEVEL]...
 trace-repl capture INPUT... --into DIR [options]
 ```
 
-The inputs' extensions choose the compiler domain (`.c`, `.cc`, `.cpp`, `.cxx`, `.i`, `.ll`, `.bc`: LLVM); `--domain` names it instead. `--into DIR` adds the new variants to an existing capture rather than writing a new one, so one capture can hold several programs, targets or compilers side by side.
+The inputs' extensions choose the compiler domain (`.c`, `.cc`, `.cpp`, `.cxx`, `.i`, `.ll`, `.bc`: LLVM; `.js`, `.cjs`, `.mjs`: V8, described in `trace-repl help trace-repl-v8`); `--domain` names it instead. `--into DIR` adds the new variants to an existing capture rather than writing a new one, so one capture can hold several programs, targets or compilers side by side.
 
 For every (target, level) pair, capture runs:
 
@@ -156,7 +156,7 @@ For every (target, level) pair, capture runs:
 | `--clang`, `--opt`, `--llc`, `--llvm-link`, `--llvm-dis` | Tool binaries (default the `-18` names). |
 | `--force` | Replace an existing capture. |
 | `--into DIR` | Add the variants to the capture DIR instead of writing a new one (instead of `-o`). They are captured into a staging directory beside DIR, then moved in; a variant name DIR already has is refused, and DIR is verified again afterwards. |
-| `--domain D` | The compiler domain: `auto` (default: by the inputs' extensions) or `llvm`. |
+| `--domain D` | The compiler domain: `auto` (default: by the inputs' extensions), `llvm` or `v8`. |
 | `--keep-work` | Keep the uncompressed tool outputs in `DIR/work`. |
 
 ### Huge functions
@@ -241,9 +241,9 @@ Each script in `examples/capture/` is one expression that reads its parameters f
 ### 01. What the capture holds
 
 ```js
-// What the capture holds: variants (target, level), streams, and the exact commands that made them.
+// What the capture holds: LLVM variants (target, level), streams, and the exact commands that made them.
 // trace-repl eval --session "$sid" < 01-what-is-captured.js
-(() => a.variants().map(v => {
+(() => a.variants({ domain: "llvm" }).map(v => {
   const d = a.variant(v.variant).describe();
   return {variant: v.variant, target: d.capture.target, level: d.capture.level, functions: d.capture.functions,
     streams: v.phases.map(p => p.phase + ":" + p.events).join(" "), remarks: d.remarks,

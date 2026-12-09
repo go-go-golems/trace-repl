@@ -59,7 +59,7 @@ type CaptureOptions struct {
 	Name, Title string
 	Variant     string   // default: the program's base name without extension
 	Node        string   // the node binary; default: found as compiler-toolkit finds it
-	Flags       []string // the variant's own V8 flags, before the tracing flags
+	Flags       []string // the variant's own V8 flags, after the tracing flags (so --no-log-ic turns one off)
 	TurboFilter string   // --trace-turbo-filter (one pattern); default "*"
 	Keep        string   // KeepAll or KeepProgram
 	Timeout     time.Duration
@@ -80,10 +80,9 @@ type CaptureResult struct {
 	Seconds     float64        `json:"seconds"`
 }
 
-// FindNode returns a node whose V8 is V8Version: explicit if given, else the
-// first of $CTK_JS_NODE, $CTK_THIRD_PARTY/node-<release>-linux-<arch>,
-// ~/.cache/ctk-js/node-<release>-linux-<arch> (where compiler-toolkit installs
-// it) and node on PATH.
+// FindNode returns a node whose V8 is V8Version: explicit if given (capture
+// --node), else the first of ~/.cache/ctk-js/node-<release>-linux-<arch> (where
+// compiler-toolkit installs it) and node on PATH.
 func FindNode(ctx context.Context, explicit string) (string, string, error) {
 	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
 	dir := "node-" + NodeRelease + "-linux-" + arch
@@ -91,10 +90,6 @@ func FindNode(ctx context.Context, explicit string) (string, string, error) {
 	if explicit != "" {
 		candidates = []string{explicit}
 	} else {
-		candidates = append(candidates, os.Getenv("CTK_JS_NODE"))
-		if tp := os.Getenv("CTK_THIRD_PARTY"); tp != "" {
-			candidates = append(candidates, filepath.Join(tp, dir, "bin", "node"))
-		}
 		if home, err := os.UserHomeDir(); err == nil {
 			candidates = append(candidates, filepath.Join(home, ".cache", "ctk-js", dir, "bin", "node"))
 		}
@@ -114,13 +109,18 @@ func FindNode(ctx context.Context, explicit string) (string, string, error) {
 		if err == nil && (got == V8Version || strings.HasPrefix(got, V8Version+"-")) {
 			return c, got, nil
 		}
-		if err != nil {
+		switch {
+		case err != nil:
 			got = err.Error()
+		case got == "":
+			got = "printed no V8 version"
+		default:
+			got = "V8 " + got
 		}
 		tried = append(tried, c+" ("+got+")")
 	}
-	return "", "", errors.Errorf("no node with V8 %s (node %s) was found; tried %s. Pass --node, or set $CTK_JS_NODE",
-		V8Version, NodeRelease, strings.Join(append(tried, "$CTK_JS_NODE, ~/.cache/ctk-js/"+dir), ", "))
+	return "", "", errors.Errorf("no node with V8 %s (node %s) was found; tried %s. Pass --node, or install node %s in ~/.cache/ctk-js/%s, as compiler-toolkit does",
+		V8Version, NodeRelease, strings.Join(tried, ", "), NodeRelease, dir)
 }
 
 // Capture runs the program once and writes a capture with one v8 variant.
@@ -173,8 +173,9 @@ func Capture(ctx context.Context, o CaptureOptions) (*CaptureResult, error) {
 	if err := os.Mkdir(filepath.Join(work, "turbo"), 0o755); err != nil {
 		return nil, err
 	}
-	flags := append(append([]string(nil), o.Flags...), TraceFlags...)
-	flags = append(flags, "--trace-turbo-filter="+o.TurboFilter)
+	// The variant's own flags come last, so they can turn a tracing flag off (--no-log-ic): V8 reads flags in order.
+	flags := append(append([]string(nil), TraceFlags...), "--trace-turbo-filter="+o.TurboFilter)
+	flags = append(flags, o.Flags...)
 	step, err := runNode(ctx, o, node, work, base, flags)
 	if err != nil {
 		return nil, err
@@ -209,10 +210,8 @@ func Capture(ctx context.Context, o CaptureOptions) (*CaptureResult, error) {
 		prog := programRecords(log, base)
 		logData = filterLog(logData, log, prog)
 		stdout = filterStdout(stdout, parsed, prog)
+		// the index is taken from the filtered stdout; the filtered log is parsed again when the capture is opened below
 		if parsed, err = ParseStdout(stdout); err != nil {
-			return nil, err
-		}
-		if log, err = ParseLog(logData, func(n string) bool { return n == base }); err != nil {
 			return nil, err
 		}
 		for name, t := range turbos {
@@ -302,7 +301,7 @@ const markerFile = ".trace-repl-capture"
 
 func validVariant(s string) bool {
 	return s != "" && !strings.HasPrefix(s, ".") && strings.IndexFunc(s, func(c rune) bool {
-		return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.')
+		return (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '-' && c != '.'
 	}) < 0
 }
 
@@ -343,12 +342,12 @@ func runNode(ctx context.Context, o CaptureOptions, node, work, program string, 
 	if err != nil {
 		return step, err
 	}
-	defer stdout.Close()
+	defer func() { _ = stdout.Close() }() // node wrote it; a close error cannot lose data
 	stderr, err := os.Create(filepath.Join(work, "stderr.txt"))
 	if err != nil {
 		return step, err
 	}
-	defer stderr.Close()
+	defer func() { _ = stderr.Close() }()
 	cmd := exec.CommandContext(ctx, node, args...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = work, stdout, stderr
 	env := []string{}

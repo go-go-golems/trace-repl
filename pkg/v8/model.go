@@ -183,10 +183,15 @@ func Build(in Inputs) (*Variant, error) {
 		return nil, fmt.Errorf("variant %s: v8.log has no script named %s (was it captured with --log-code?)", in.Variant, in.ScriptName)
 	}
 	v.lineStarts = lineStarts(v.Script.Source)
+	// V8 reads its flags in order: the last of --x and --no-x decides.
 	have := map[string]bool{}
 	for _, f := range in.Flags {
 		name, _, _ := strings.Cut(f, "=")
-		have[name] = true
+		if rest, ok := strings.CutPrefix(name, "--no-"); ok {
+			have["--"+rest] = false
+		} else {
+			have[name] = true
+		}
 	}
 	for _, k := range Kinds {
 		if f := kindFlags[k]; !have[f] {

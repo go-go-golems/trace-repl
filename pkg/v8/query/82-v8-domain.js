@@ -17,8 +17,12 @@
   class V8Variant {
     constructor(name) { this.name = name; }
     _handleKind() { return { noun: 'variant', domain: 'v8', label: 'a.variant("' + this.name + '")' }; }
-    // The program's functions, by the names function(name) takes.
-    functions() { return v8Functions(this.name).map(f => f.name); }
+    // The program's functions, by the names function(name) takes; { compiled: true } keeps those TurboFan compiled.
+    functions(filter) {
+      if (filter !== undefined && !isPlainObject(filter)) throw QueryError('badArgument', 'functions(filter) takes { compiled }', { fix: 'v.functions({ compiled: true })' });
+      Object.keys(filter || {}).forEach(k => { if (k !== 'compiled') throw unknownName('unknownOption', 'functions filter', k, ['compiled']); });
+      return v8Functions(this.name).filter(f => !filter || filter.compiled === undefined || (f.compiles.length > 0) === !!filter.compiled).map(f => f.name);
+    }
     function(name) {
       if (name instanceof Param) throw QueryError('badArgument', 'function(param) is refused: handles are eager, so a parameter cannot choose one',
         { fix: 'build one plan per function and choose with q.choose(param, { name: plan, … })' });

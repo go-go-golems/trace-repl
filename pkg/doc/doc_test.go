@@ -16,6 +16,7 @@ var pages = map[string]model.SectionType{
 	"trace-repl-js-api":         model.SectionGeneralTopic,
 	"trace-repl-cli-and-http":   model.SectionGeneralTopic,
 	"trace-repl-capture":        model.SectionTutorial,
+	"trace-repl-v8":             model.SectionTutorial,
 }
 
 // Every page parses, keeps its slug and section type, and has a title and a short description.
@@ -74,13 +75,20 @@ func TestExamplesPageQuotesEveryScript(t *testing.T) {
 	}
 }
 
-// The capture page quotes every script of examples/capture verbatim.
+// The capture page quotes every script of examples/capture verbatim, and the v8 page every script of examples/v8
+// (pkg/v8's tests check the v8 page's outputs against the fixture).
 func TestCapturePageQuotesEveryScript(t *testing.T) {
-	page, err := docFS.ReadFile("05-trace-repl-capture.md")
+	quotesEveryScript(t, "05-trace-repl-capture.md", "../../examples/capture")
+	quotesEveryScript(t, "06-trace-repl-v8.md", "../../examples/v8")
+}
+
+func quotesEveryScript(t *testing.T, name, dir string) {
+	t.Helper()
+	page, err := docFS.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	scripts, err := filepath.Glob("../../examples/capture/[0-9][0-9]-*.js")
+	scripts, err := filepath.Glob(dir + "/[0-9][0-9]-*.js")
 	if err != nil || len(scripts) == 0 {
 		t.Fatalf("no example scripts found: %v", err)
 	}
@@ -91,7 +99,7 @@ func TestCapturePageQuotesEveryScript(t *testing.T) {
 		}
 		quoted := "```js\n" + strings.TrimRight(string(body), "\n") + "\n```"
 		if !strings.Contains(string(page), quoted) {
-			t.Errorf("%s is not quoted verbatim in 05-trace-repl-capture.md", filepath.Base(path))
+			t.Errorf("%s is not quoted verbatim in %s", filepath.Base(path), name)
 		}
 	}
 }

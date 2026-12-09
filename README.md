@@ -6,6 +6,8 @@
 - which remarks it left: inlined, vectorized, not vectorized and why;
 - how two targets, two levels or two versions of a source differ, pass by pass.
 
+It reads V8 the same way: `trace-repl capture program.js` runs a JavaScript program once under node 22.23.5 with V8's tracing flags, and the same query grammar asks what TurboFan did in each phase, which bytecode instruction each graph node came from, what the inline caches saw and why code deoptimized (`trace-repl help trace-repl-v8`).
+
 ## Install
 
 ```sh
@@ -69,11 +71,12 @@ trace-repl close --session "$sid"
 
 ## Documentation
 
-The binary carries five help pages, embedded from `pkg/doc/`:
+The binary carries six help pages, embedded from `pkg/doc/`:
 
 | Command | Page |
 | --- | --- |
 | `trace-repl help trace-repl-capture` | Capturing any LLVM run, the offline queries, the capture format, and the eight examples in `examples/capture/` with their outputs. Start here. |
+| `trace-repl help trace-repl-v8` | Capturing a JavaScript program under V8: TurboFan's phases, sites, inline caches, maps, feedback and deopts, and the seven examples in `examples/v8/` with their outputs. |
 | `trace-repl help trace-repl-user-guide` | Sessions and cells, the evidence model, plans, states, timelines, units and statuses, jobs and results. |
 | `trace-repl help trace-repl-js-api` | The JavaScript API reference: every global, method, result shape, status and error code. |
 | `trace-repl help trace-repl-cli-and-http` | Commands, flags, logging, limits and the HTTP protocol. |
@@ -87,6 +90,7 @@ The binary carries five help pages, embedded from `pkg/doc/`:
 | --- | --- |
 | `cmd/trace-repl` | The CLI: `capture`, the offline queries (`functions`, `passes`, `remarks`, `compare`), `serve` and its HTTP clients. |
 | `pkg/tracecapture` | Runs clang, opt and llc and writes a capture. |
+| `pkg/tracedomain`, `pkg/llvm`, `pkg/v8` | The domain boundary and the two domains: what each reads from a capture and the query fragments it installs. `pkg/v8` also runs node and parses V8's log, listings and Turbolizer JSON. |
 | `pkg/tracearchive` | Reads and verifies captures (and the PicoCalc ticket layout); per-pass function summaries; remarks. |
 | `pkg/traceapi` | The JavaScript API installed in every session: the plan engine (`q`, `a`, `profiles`), `repo`, `results`, `stats`. |
 | `pkg/tracerepl` | The session VMs, cells, jobs and the loopback HTTP service. |
@@ -94,7 +98,7 @@ The binary carries five help pages, embedded from `pkg/doc/`:
 | `pkg/traceplugin` | The plug-in interface for session globals that only some captures need. |
 | `pkg/picocalc` | The PicoCalc workbench plugin, enabled with `serve --picocalc`. It installs `compiler` (`pkg/tracecompiler`), `rv32` (`pkg/tracerv32`), `hardware` (`pkg/tracehardware`) and `simd` (`pkg/tracesimd`). |
 | `pkg/doc` | The help pages. |
-| `examples/capture`, `examples/picocalc` | Example scripts for a capture of your own and for the PicoCalc capture. |
+| `examples/capture`, `examples/v8`, `examples/picocalc` | Example scripts for a capture of your own, for a V8 capture and for the PicoCalc capture. |
 
 ## Development
 
@@ -103,7 +107,7 @@ GOWORK=off go build ./... && GOWORK=off go test ./...
 make lint logcopter-check
 ```
 
-The tests use a 128 KB capture of `sum.c` in `pkg/tracearchive/testdata/capture-sum`. Tests that need the PicoCalc archive and the ds-js-os repository it came from skip unless `TRACE_REPL_PICOCALC_ROOT` names a ds-js-os checkout. `pkg/tracecapture`'s end-to-end test skips without LLVM 18. After editing a PicoCalc example script, regenerate its page with `python3 examples/picocalc/gen-doc.py --bin BIN --addr ADDR` against a service on the ROW-IR archive; `pkg/doc/doc_test.go` fails when a script is not quoted verbatim.
+The tests use a 128 KB capture of `sum.c` in `pkg/tracearchive/testdata/capture-sum`. Tests that need the PicoCalc archive and the ds-js-os repository it came from skip unless `TRACE_REPL_PICOCALC_ROOT` names a ds-js-os checkout. `pkg/tracecapture`'s end-to-end test skips without LLVM 18. `pkg/v8`'s tests use a 280 KB capture of two programs in `pkg/v8/testdata/capture-v8` (its README says how it was made) and check the trace-repl-v8 page's outputs against it; its end-to-end capture skips without node 22.23.5. After editing a PicoCalc example script, regenerate its page with `python3 examples/picocalc/gen-doc.py --bin BIN --addr ADDR` against a service on the ROW-IR archive; `pkg/doc/doc_test.go` fails when a script is not quoted verbatim.
 
 ## The PicoCalc workbench
 
