@@ -44,3 +44,13 @@ Phase 2 (4b8e936): the query grammar of design-doc 02 on the LLVM domain — nou
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/llvm/query/74-llvm-domain.js — The llvm domain's registration
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/traceapi/grammar_test.go — Golden pairs, diagnostics and registry tests
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/traceapi/query/45-domains-and-nouns.js — Domains and the four nouns
+
+## 2026-12-09
+
+Phase 3: the v8 domain on node 22.23.5. capture runs a JavaScript program under V8's tracing flags (one indexed stdout stream; v8.log, program output and Turbolizer JSON as verified files; --v8-flags last; --keep program). pkg/v8 joins it into sites (bytecode instructions), stages in three tracks, nodes placed at sites through origin chains (live nodes only), and six event kinds; the v8.v1 fragment and every diagnostic work as on LLVM. Golden queries on a 330 KB fixture, design-doc 02's examples as tests, help page trace-repl-v8 with seven examples checked against the fixture. Doc 01 §5.2/§8.3/§8.6 and doc 02 §3/§7/§8 updated as built; three open questions answered (inlined positions, Turboshaft origins, run's tagging does not allocate).
+
+### Related Files
+
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/v8/model.go — Build: functions, sites, compiles, origin chains, stage records
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/v8/query/82-v8-domain.js — the v8 domain's registration with the grammar and the v8.v1 fragment
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/v8/query_test.go — design facts as golden queries on the fixture

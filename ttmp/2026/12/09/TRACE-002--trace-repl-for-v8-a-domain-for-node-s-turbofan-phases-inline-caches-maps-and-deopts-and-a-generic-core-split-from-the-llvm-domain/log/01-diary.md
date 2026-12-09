@@ -1014,3 +1014,346 @@ Two hazards in the shared JavaScript scope were found the hard way and are now g
   ```
 - **Snapshot contract** (for domains without their own `measure`): `{status, reason?, why?, coverage?, domain, key, nodes | (nodesOf), stage?, text?}`. `key` is the cache identity: snapshots go through `cacheSnapshot`.
 - **LLVM site key:** `<sha256(input)[:12]>:<line>:<column>`, with the input matched by base name against the manifest's `inputs`.
+
+## Step 12: Phase 3 — the v8 domain on node 22.23.5
+
+Phase 3 makes V8 a second domain of trace-repl. `trace-repl capture program.js` runs a JavaScript program once under
+node v22.23.5 with V8's tracing flags. It stores stdout as one verified stream, and v8.log, the program's output and
+every Turbolizer JSON as verified files. It then reopens the capture and joins it before reporting success.
+`pkg/v8` turns the records into the grammar's four nouns:
+- **Sites:** the program's bytecode instructions, keyed by function id and offset.
+- **Stages:** the phases of each TurboFan compile, in three tracks (`turbofan`, `turboshaft`, `codegen`).
+- **Nodes:** graph nodes, each placed at a site through its origin chain, across inlining and across the switch from
+  TurboFan's graph to Turboshaft.
+- **Events:** six kinds (tier changes, compiles, inline caches, map transitions, feedback slots, deopts), each at a
+  site. Each deopt also carries the feedback its compile read there.
+
+The core of phases 1 and 2 needed no change to take the domain. The domain registers through `core.domain` and ships
+its shorthands as the `v8.v1` fragment. Every diagnostic of design-doc 02 works on v8 handles as it does on LLVM ones.
+Every fact of design-doc 01 §2 that names a function, an offset, a node or a count is now a golden query on a
+committed 330 KB fixture. Three questions design-doc 01 left open were answered on that fixture:
+- An inlined node's bytecode position is in the inlined function.
+- Turboshaft origins name the previous phase's operation.
+- `run`'s `ChangeInt32ToTagged` nodes become bitcasts and never allocate.
+
+The LLVM example outputs are unchanged from the phase-1 baseline.
+
+### Prompt Context
+
+**User prompt (verbatim):** see Step 10.
+
+**Assistant interpretation:** Continue with phase 3 (task jdlf) and validate at its boundary:
+- golden queries, parser tests and design-doc 02's examples as tests;
+- an end-to-end capture;
+- the LLVM checks of phases 1 and 2;
+- lint.
+
+Then commit, and update the design documents where the implementation differs.
+
+**Inferred user intent:** V8 evidence answerable through the same simple, composable grammar as LLVM, on a sound
+core, so that phase 4's join with compiler-toolkit has a V8 side to join to.
+
+**Commits (code):**
+- a9cc977 — "The v8 domain: capture under node 22.23.5, parsers, joins, and its registration with the query grammar"
+- f79464b — "The v8 domain's tests, fixture, examples and help page"
+- 4c30702 — "v8: dead graph nodes are neither counted nor queried"
+
+### What I did
+
+- **`pkg/tracearchive/write.go`:** writers that every domain can use. `WriteFile`, `WriteStream` (it checks each index
+  entry's offset and header against the dialect's `HeaderOf`), `WriteManifest` and `Producer`.
+- **`pkg/v8/capture.go`:** `FindNode`, `Capture`, `TraceFlags`, `KeepAll`/`KeepProgram`, and the embedded `driver.cjs`.
+  `driver.cjs` is compiler-toolkit's driver with `PROGRAM` and `PROGRAM_OUT` in place of `CTK_PROGRAM` and `CTK_OUT`.
+  - A capture runs in a temporary directory. The program is copied there under its base name, and stdout and stderr
+    go to files.
+  - It parses everything and, for `--keep program`, filters node's records out. It then writes the variant and
+    manifest, and reopens, verifies and joins the capture.
+- **Parsers:**
+  - `log.go`, `ParseLog`: every v8.log record of design-doc 01 §2 (v8-version, script-details, script-source,
+    code-creation, code-source-info, function, IC records, map, code-deopt and feedback-vector), with V8's escapes
+    (`\x2C`, `\n`, `\\`, `\uNNNN`).
+  - `stdout.go`, `ParseStdout`: the bytecode listings, using the regular expressions of compiler-toolkit's
+    `listing.ts`, together with the `[marking`, `[compiling method`, `[completed compiling` and `[bailout` lines and
+    `%DebugPrint`'s `shared_info`.
+  - `feedback.go`: `ParseSlots`, plus `SlotOf`, which reads the feedback-slot operand of a printed instruction.
+  - `turbo.go`, `ParseTurbo`: the phases with their track, nodes, edges, blocks, Turboshaft side tables, text phases,
+    measures and digest.
+- **Joins:**
+  - `model.go`, `Build`: functions with ids, sites, compiles, the origin chains that place nodes at sites, stage
+    records, and the effective flags.
+  - `events.go`: the six event kinds.
+  - `domain.go`: `Domain.Open` and the bridge (`v8Describe`, `v8Functions`, `v8Compiles`, `v8Stages`, `v8Nodes`,
+    `v8Text`, `v8Events`, `v8Sites`).
+- **`pkg/v8/query/82-v8-domain.js`:** `core.domain({name: "v8", …})` with tracks, kinds, fields, run-local keys, docs,
+  stage, snapshot, text, event and site functions; the `V8Variant` and `V8Function` handles; and the `v8.v1` fragment
+  (`ics`, `deopts`, `history`, `feedback`, `compiles`, `describe`).
+- **CLI:**
+  - `capture` gains `--node`, `--v8-flags`, `--turbo-filter` and `--keep`, chooses v8 for `.js`, `.cjs` and `.mjs`,
+    and emits one row with each event kind's count.
+  - `serve` registers both domains.
+  - The offline queries read LLVM variants only and say so.
+- **Fixture:** `pkg/v8/testdata/capture-v8`.
+  - Made with `capture mandel-900.js --variant mandel --keep program --name v8-fixture -o capture-v8`, then
+    `capture probe.js --variant probe --keep program --turbo-filter=- --into capture-v8`.
+  - Its manifest is scrubbed: the node path became `node`, and the inputs' directory became `<testdata>/`.
+  - `testdata/README.md` records how it was made.
+- **Tests:**
+  - `parse_test.go`: record lines of each kind; the slot table against every logged vector; a scan of every fixture
+    file for local paths.
+  - `query_test.go`, in order:
+    1. golden probe facts;
+    2. golden mandel facts;
+    3. design-doc 02 §3.1–3.11 and §3.13;
+    4. a capture with two domains, made by `tracearchive.Merge` of `capture-sum` and the fixture;
+    5. an unavailable kind: a copy of the fixture with the IC records removed from v8.log, `--no-log-ic` added to the
+       command, and the file's digest rewritten;
+    6. an end-to-end capture that skips without node 22.23.5;
+    7. the help page's outputs.
+- **Dead nodes:** Turbolizer prints nodes no longer reachable from the graph's end with `"live": false`.
+  `GraphNode.Dead` keeps them in `Phase.Nodes` for the origin chains. `summarize` counts live nodes and edges into live
+  nodes, and records `dead`; `buildNodes` leaves dead nodes out of what a query sees.
+- **Docs and examples:**
+  - `examples/v8/` holds seven scripts and a `run-all.sh`, and `pkg/doc/06-trace-repl-v8.md` is the page
+    `trace-repl help trace-repl-v8`.
+  - `doc_test.go` checks that the page quotes every script verbatim, and `TestExamplesMatchHelpPage` checks that each
+    output on the page is what the fixture answers.
+  - Pages 03, 04 and 05 and the README now mention the v8 domain.
+- **Design documents:**
+  - Doc 01: §5.2 rewritten as built; §2.7 says it counts live nodes; §8.3 as built; §8.6's open
+    questions answered.
+  - Doc 02: §3's outputs replaced by the fixture's, §4.4 (arrays), §7.1's file names, §7.2 as built, §8.
+
+### Why
+
+- **One stdout stream instead of a `bytecode` and a `trace` stream.** The join needs the order of the two kinds of
+  line: the k-th `[completed compiling` line for a function belongs to its k-th compile, which is how OSR is known. A
+  split would also leave no copy of stdout as V8 wrote it. One `generic` stream, with an index entry per listing and
+  per trace line, keeps every line citable.
+- **v8.log as a plain file.** The core checks a stream's index headers per dialect, and the log has no header lines
+  worth indexing. A plain file is verified by its SHA-256 just the same, and log events cite `{file, fileSHA, entry}`.
+- **The variant's flags last.** V8 lets the last flag win. With the variant's flags first, `--v8-flags=--no-log-ic`
+  could not have turned a kind off, and the unavailable status of design-doc 02 §3.9 would have been unreachable from
+  the CLI.
+- **`--keep program`, with `all` the default.** v8.log is 18 MB and stdout about 550 KB per run, almost all of it
+  node's startup. A dropped record cannot be cited, so dropping is opt-in, and the stream's and the file's notes say
+  which mode made them.
+- **`functions()` returns names.** Design-doc 02 showed objects. But every other call takes a name, and
+  `v.function(name)` accepts exactly these names: `(top)`, a unique function name, or the function id when names
+  collide. Details are in `fn.describe()`. `{compiled: true}` was added for the sweep of §3.14.
+- **`attrs.chain` instead of a `trace()` verb.** The chain is data of a node, fixed when the capture is joined. As a
+  field, it is read by `select`, by lambdas and in the result JSON without a new verb on the grammar.
+- **`FindNode` reads no environment variables.** glazed-lint refuses `os.Getenv` in command code, and the CLI reads
+  no other environment variable. `--node` is the explicit field, and the defaults are compiler-toolkit's install
+  directory, then `PATH`.
+- **Dead nodes are not counted or queried.** After inlining, `run`'s call of `point` (node 77, a `JSCall`) is still
+  printed, dead. Counting it would say the call survives inlining. Keeping dead nodes in the parsed phases, but out of
+  measures and `nodes()`, keeps the chains whole and the counts true. `measures.dead` keeps the omission visible.
+- **The probe in the fixture is captured with `--turbo-filter=-`.** The top-level code's compiles 2 and 4 would add
+  about 230 KB of Turbolizer JSON, and their deopts stay in the capture without graphs.
+
+### What worked
+
+- **Facts of design-doc 01 §2, all reproduced by golden queries on the fixture (observed):**
+  - **pt's inline caches:** `LoadIC` at offsets 0 and 5, slots 1 and 3, `0 → 1`, keys `x` and `y`, both on one map.
+    A join on `map` = `to` finds the transition that made it, `y@31` of the top-level code.
+  - **Deopts:** four, each joined to its code-deopt record.
+    - add, compile 0: "not a Smi" at `Add a0, [0]`, with feedback `BinaryOp BinaryOp:SignedSmall`.
+    - add, compile 3: "not a Number or Oddball", with `BinaryOp BinaryOp:Number`.
+    - Top-level code: "overflow" at offset 46, and "Insufficient type feedback for generic named access" at offset 66.
+  - **point's graph sizes:** 60, 57, 57, 58, 58, 84, 60, 60, 71, 98 and 91 live nodes over the 11 graph phases, as §2.7
+    counted them. EarlyOptimization also prints two dead `Word32Equal` nodes.
+  - **point's multiplies:**
+    - one `SpeculativeNumberMultiply` at each of offsets 15, 21, 37, 43, 61 and 67;
+    - at LoadElimination, `NumberMultiply` 77, 74, 79 and 73 at sites 21, 67, 37 and 61;
+    - `Float64Mul` +4 at SimplifiedLowering and −1 at EarlyOptimization;
+    - node 77's chain is `77 ← 38@21`.
+  - **run:** one OSR compile with `point` inlined and no `Allocate` in any phase. Its five calls are 91, 84, 151, 198
+    and 20; 151 and 198 are at `point@85`.
+- **Counts:** probe events: tier 22, compile 15, ic 4, map 2, feedback 5 (with turbo filter `-`), deopt 4. mandel
+  events: tier 17, compile 6, ic 2, feedback 30.
+- **Sizes (observed):** `--keep all` stores about 1.2–1.3 MB per variant. `--keep program` stores 194 KB for mandel
+  and 309 KB for the probe with the default filter. The fixture is 332 KB on disk in 16 files.
+- **Validation at the boundary:**
+  - `GOWORK=off go test ./... -count=1` passed; `pkg/v8` took 7.958 s, including the end-to-end capture with the real
+    node.
+  - `examples/capture/run-all.sh` printed 8 ok, and scripts 01–07 give values identical to the phase-1 baseline,
+    compared script by script.
+  - `examples/v8/run-all.sh` printed 7 ok on a fresh capture.
+  - `golangci-lint run --new-from-rev=c0340d9 ./...` reported 0 issues after the fixes below, and `make glazed-lint`
+    passed.
+- **Diagnostics on v8 handles:**
+  - observed in the design-doc 02 test: `unknownMethod`, `needStage`, `unknownField`, `valueInLambda`,
+    `notEvaluated`, `notInDomain` (`timeline` on a v8 function), `unknownCompile`, and `absent`/`notCompiled`;
+  - on the two-domain capture: `notInDomain` in both directions and `runLocalKey`.
+
+### What didn't work
+
+- **The `v8.v1` fragment before the domain existed.** Defined at the top of `82-v8-domain.js`, before
+  `core.domain(...)`, it failed with `QueryError: [unknownTarget] fragment target domain "v8" is unknown. Valid: llvm at
+  QueryError (trace/query.js:19:15(22))`. Fix: build the fragment after the registration and push it onto
+  `V8_DOMAIN.fragments`.
+- **`select` with paths and a lambda together.** It failed with `[badArgument] select field must be a non-empty
+  string; got undefined  fix: .select("ordinal", "pass")`. The grammar takes either paths or one lambda, so the test
+  uses `select(r => ({...}))`.
+- **A Turboshaft `FloatBinop` has no `attrs.types`.** The read failed with `… "types" is unknown. Valid: block, chain,
+  inlining, origin, position, properties, representations, uses`. The `Types` side table does not cover every
+  operation, so the test reads `attrs.representations`.
+- **A bad compile id surfaced late.** At run time it came back as a bridge error: `[bridge] [bridge]
+  __trace.v8Stages("probe", "add", "turbofan", 1) failed: unknownCompile: add has no compile 1; its compiles: 0, 3`.
+  `stages(track, {compile})` now refuses the id while the plan is built, with `unknownCompile` and the valid ids.
+- **Example 01 on a capture with both domains.** It failed with `Cannot read property 'target' of undefined at
+  <trace-cell>:5:49(15)`, because a v8 variant's `describe()` has no `capture` field. The example now lists
+  `a.variants({ domain: "llvm" })`.
+- **The offline `functions` command on a capture with a v8 variant.** It failed with "unknown stream mandel/middle"
+  (quoted from my working notes; the full output was not kept). `chooseVariants` now defaults to the LLVM variants
+  and refuses a v8 variant with a message that points to `serve`.
+- **`--output json`.** Passing it to `capture` created a capture directory named `json`, because `-o`/`--output` is
+  the capture directory there. I removed the directory. A 61 MB `trace-repl` binary from a `go build` without `-o`
+  also sat untracked at the repository root, and I removed it before committing.
+- **Golden values that were wrong in my first draft of the tests:**
+  - **point's EarlyOptimization, and a wrong explanation.** The domain counted 93 nodes where design-doc 01 §2.7 says
+    91. A Python comparison of three runs (a scratch run, a `--keep all` capture and the fixture) counted 93 in all
+    three. I concluded the 91 came from running node without the driver, and wrote that into the help page, doc 01 §2.7
+    and a first draft of this entry. Before committing I reread `scripts/02-turbo-phases.py`: it counts
+    `[n for n in nodes if n.get('live', True)]`. Counting live nodes in the same files gives 91 in all three (93 all,
+    91 live). The two extra nodes are dead `Word32Equal`s. Fix: the dead-node rule above; the three texts are
+    corrected, and the golden test now checks 91 plus `measures.dead` = 2.
+  - **Turboshaft `FloatBinop` sites:** `[21, 24, 37, 46, 52, 52, 61, 67, 73, 73]`, not my guess with 81: 52 and 73
+    appear twice, in the loop and in its peeled copy.
+  - **`params()` order:** parameters come in the order the plan reaches them (`ops` before `phase`).
+  - **`q.choose` with `run`:** +6 and +1, not point's +4 and −1. `run`'s six `Float64Mul` nodes are four inlined from
+    `point` (37, 43, 61, 67) and two of its own (offsets 28 and 63, `2.5 * …`).
+  - **`location`:** keeps V8's angle brackets, `<probe.js:1:31>`.
+  - **The chain's first `node`:** prints as a string in `map`'s concatenation.
+- **The unavailable test, first version.** It only appended `--no-log-ic` to the manifest's command and still saw 2
+  events with no status. The domain reads the effective flags but builds events from the records present. The test now
+  also removes the IC records from v8.log and rewrites the file's digest, as a real `--no-log-ic` run would leave it.
+- **TestCaptureEndToEnd, first version.** It failed with `[unknownVariant] variant "mandel" is unknown. Valid: nolog,
+  probe`: the shared prelude names mandel, which an end-to-end capture of the probe does not have. That test now uses
+  its own prelude.
+- **Lint.** `golangci-lint` reported errcheck on the deferred `Close` of node's stdout and stderr files, ineffassign on
+  re-parsing the filtered log (`if log, err = ParseLog(...)`) and De Morgan (QF1001) in `validVariant`. glazed-lint
+  reported `use Glazed config/env middleware or an explicit command field instead of os.Getenv in CLI code` twice, at
+  `pkg/v8/capture.go:94` and `:95`. Fixes:
+  - the closes are explicitly ignored, since node wrote the files and the parent only closes them;
+  - the re-parse is removed, because `Domain{}.Open` parses the written capture anyway;
+  - the condition is rewritten;
+  - the environment lookup is dropped.
+
+### What I learned
+
+- **IC and map records give a pc.** In an interpreted frame, V8 logs the bytecode array's start plus the offset, and
+  the start comes from the array's `code-creation` record. The listing prints the SharedFunctionInfo tagged, one more
+  than code-creation's address.
+- **The driver makes the program's top level a function.** Under `vm.compileFunction` the top-level code is a function
+  (log tag JS, kind 9, extent 0 to the end) and is anonymous to `--trace-turbo-filter`. An `Eval` wrapper with 5 bytes
+  of bytecode also appears and is excluded.
+- **Positions inside inlined code.** An inlined node's `origin.bytecodePosition` is an offset in the inlined
+  function: the inlined `Loop` in `run` names offset 6, and `point@6` is `LdaSmi [50]`.
+- **Turboshaft origins.** A Turboshaft origin `{phase P, nodeId n}` is operation `n` of P's input graph. That is the
+  previous Turboshaft phase, or for the first one, TurboFan's last graph.
+- **`run`'s `ChangeInt32ToTagged` nodes do not allocate.** The nodes at `run@4` and `run@43` become `TaggedBitcast`
+  at the same sites in Turboshaft's machine lowering. No Turboshaft phase of `run` has an `Allocate` operation.
+- **Feedback slots must be found by hand.** A printed instruction does not say which operand is its feedback slot. A
+  register list prints as one token (`r2-r4`), and its register count is not printed. The slot operand per bytecode is
+  therefore a hand-written table (`slotOperand`). The test against every logged vector is what makes that table
+  trustworthy.
+- **The feedback-vector record glues two fields.** The invocation count runs straight into the printed vector's
+  address (`35020x22b0…` is 3502 and `0x22b0…`).
+- **A cursor's `seek` starts at the next stage.** So a lambda never sees the first stage's null `delta`. My working
+  note that it needed `s.delta &&` was wrong; doc 02 §3.13 works as written.
+- **Turbolizer prints dead nodes.** In the fixture, `pt`'s Inlining has 5, `run`'s Inlining 14 (its inlined `JSCall`,
+  the old `End` and `Return`, parameters and OSR values), and both EarlyOptimizations have dead `Word32Equal`s. The
+  Turboshaft graphs print no `live` field. A count over the printed nodes is not a count over the graph.
+
+### What was tricky to build
+
+- **Placing deopts.**
+  - **The obstacle:** the bailout line names the code object (`<Code TURBOFAN>`, the "address =" of the disassembly),
+    while code-deopt names the code start.
+  - **The fix:** a Turbolizer file's first disassembly instruction address equals the TurboFan code-creation start,
+    so `ParseTurbo` keeps both (`CodeStart`, `CodeObject`). The bailout is then joined to its code-deopt by code start
+    and reason. Its site is the bytecode offset the deoptimizer resumes at.
+  - **The result:** `feedbackAtCompile` is that offset's slot in the vector of the compile whose code start matches.
+- **Which compile is which.**
+  - **The obstacle:** optimization ids appear in trace lines and Turbolizer file names, but `function,turbofan` log
+    records and feedback-vector records carry none.
+  - **The fix:** the k-th TurboFan function event of a function belongs to its k-th compile, and so does its k-th
+    `[completed compiling` line, which also gives OSR. A feedback vector is matched by its code start.
+  - **The risk:** the k-th rule depends on V8 completing compiles in order. Tracing makes that true by disabling
+    concurrent recompilation, but nothing checks it if that changes.
+- **Origin chains.**
+  - **TurboFan:** a node's origin names a node of an earlier phase or a bytecode position. The chain is followed
+    through each phase's nodes by id (`tfSite`).
+  - **Turboshaft:** the chain is followed through the input graph of the phase it names (`shaftSite`). The first
+    Turboshaft phase hands over to the TurboFan graph, so one walk crosses both IRs.
+  - **Inlined code:** a node whose source position has an inlining id is placed in the inlined function, by the
+    inlined function's extent (`byExtent`).
+- **Rebuilding stdout.** `Open` rebuilds stdout from the archive's text of every index entry, concatenated, so the
+  domain reads exactly the verified bytes. The k-th rule above depends on the entries staying in order.
+- **The order of the query files.**
+  - **The obstacle:** domain fragments must exist after `core.domain`, and classes must be declared before use (the
+    TDZ). A second top-level declaration of a name silently replaces the first.
+  - **The fix:** `82-v8-domain.js` sorts after the core and llvm files, and `TestQueryFilesHaveUniqueNames` now
+    includes `../v8/query`.
+
+### What warrants a second pair of eyes
+
+- **`slotOperand` in `pkg/v8/feedback.go`.** It is checked only against the bytecodes the two fixture programs use. A
+  bytecode missing from the table yields slot −1, silently. A longer corpus (compiler-toolkit's programs, phase 4)
+  should run `TestSlotTableAgreesWithFeedback`'s check.
+- **`filterLog` and `programRecords` for `--keep program`.** A record is kept when its script is the program's or its
+  pc or address lies inside the program's code. A map record whose pc lies in node's code but describes a program
+  object is dropped. The test captures agree with `--keep all` on every golden query, but only on these two programs.
+- **The k-th-compile rule of `compiles()`.** As above.
+- **The scrubbed fixture manifest.** The manifest is not under a digest, which is why scrubbing is possible. The
+  domain reads the flags from `streams.stdout.command[1:]`, so the scrubbed `command[0]` does not matter.
+- **The Turboshaft origin rule.** It was checked on `point` and `run` only.
+- **Dead nodes in chains.** `tfFirst` indexes every node at its first appearance, dead or not, so a chain can still
+  reach a node that died later. If a node were dead at its first appearance and live afterwards, it would still be
+  found, but I have not seen V8 revive a node.
+
+### What should be done in the future
+
+- **Phase 4 (task 1ghd).** It needs compiler-toolkit to write `ctk-stages/1` (design-doc 01 §6.3) first, in its own
+  ticket.
+- **The fixture's command.** The fixture was captured before the flag-order change. Its stream commands put
+  `--trace-turbo-filter` after the tracing flags as now, and it has no variant flags, so the order makes no difference
+  to what `Build` reads. Recapturing would only refresh timestamps.
+- **`codegen` stages as nodes.** The instruction sequences could become nodes (design-doc 02 §8), and Maglev could be
+  added if phase 5 happens.
+
+### Code review instructions
+
+- **Read in this order:**
+  1. `pkg/v8/capture.go` (`Capture`, `runNode`, `filterLog`);
+  2. `pkg/v8/model.go` (`Build`, `compiles`, `tfSite`, `shaftSite`, `Stages`);
+  3. `pkg/v8/events.go`;
+  4. `pkg/v8/query/82-v8-domain.js`;
+  5. `pkg/v8/query_test.go`, which states each design fact in the grammar.
+- **Validate:**
+  - `GOWORK=off go test ./... -count=1`. The end-to-end capture needs node v22.23.5 in
+    `~/.cache/ctk-js/node-v22.23.5-linux-x64/bin/node` and skips otherwise.
+  - `TRACE_REPL=<bin> examples/v8/run-all.sh`.
+  - `TRACE_REPL=<bin> SHOW=1 examples/capture/run-all.sh`, compared with a pre-change run.
+  - `../trace-repl/.bin/golangci-lint run --new-from-rev=c0340d9 ./...`.
+  - `make glazed-lint`.
+- **One query against a capture:** `TRACE_JS_FILE=f.js TRACE_CAPTURE=dir GOWORK=off go test -run TestScratchJS -v
+  ./pkg/v8`.
+
+### Technical details
+
+- **Function id:** `name#sha256(bytecode)[:12]`, plus `.2`, `.3`, … when name and bytecode repeat. The site key is
+  `<function id>@<offset>`, for example `point#55160ecf8fad@37`.
+- **References:**
+  - log events: `{variant, file: "v8.log", fileSHA, entry: <line>}`;
+  - trace-line events: `{variant, phase: "stdout", streamSHA, ordinal, start, end}`;
+  - stages: `{variant, file: "turbo/turbo-point-0.json", fileSHA, entry: <phase index>}`.
+- **Run-local fields:**
+  - stages: `compile`;
+  - events: tier `compile`; compile `compile`; ic `map`; map `from`, `to`; feedback `compile`, `maps`; deopt
+    `compile`, `pc`, `code`.
+- **Unavailable kinds:** a kind whose flag is off in the effective flags, and which has no events, answers
+  `{status: "unavailable", reason: "missingLogIC" | …, why}`. `v.doc().unavailable` lists `{kind, flag}`.
+- **The capture's flags, in order:** `TraceFlags`, then `--trace-turbo-filter=<filter>`, then `--v8-flags`. The
+  environment holds `PROGRAM`, `PROGRAM_OUT` and an empty `NODE_OPTIONS`.

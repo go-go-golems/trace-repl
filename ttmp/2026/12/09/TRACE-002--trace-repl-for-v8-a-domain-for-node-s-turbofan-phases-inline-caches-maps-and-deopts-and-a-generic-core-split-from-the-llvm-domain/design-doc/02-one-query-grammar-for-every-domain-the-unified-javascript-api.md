@@ -23,6 +23,10 @@ RelatedFiles:
       Note: Comparisons and parameters, extended by the grammar
     - Path: repo://pkg/traceapi/query/70-fragments-and-sessions.js
       Note: Fragments, explain and session pins, generalized by the grammar
+    - Path: repo://pkg/v8/query/82-v8-domain.js
+      Note: the v8 domain's core.domain registration and v8.v1 fragment
+    - Path: repo://pkg/v8/query_test.go
+      Note: §3's examples run on the v8 fixture
 ExternalSources: []
 Summary: 'The JavaScript API once trace-repl has domains: four nouns (stage, node, site, event) under the plan verbs that exist today, nested joins, parameters as controls, fragments for domain shorthands, docs on every construct, proxy diagnostics, and cursors and notes for agents. Examples from simple to complex, then semantics, decisions and a plan.'
 LastUpdated: 2026-12-09T13:05:33-05:00
@@ -175,6 +179,11 @@ Every domain also has the event kind `note` (§4.9).
 
 ## 3. Examples, from simple to complex
 
+The outputs below were checked in phase 3 on the fixture `pkg/v8/testdata/capture-v8`, where the variant called `full`
+here is named `mandel`, and on the LLVM fixture `capture-sum`; `pkg/v8/query_test.go` runs §3.1 to §3.13 (diary Step
+12). Outputs that need compiler-toolkit (§3.12's work list) or a variant the fixture does not have are marked.
+Addresses differ from run to run.
+
 ### 3.1 Navigating: eager handles
 
 ```js
@@ -182,19 +191,20 @@ a.variants()
 // [{variant: "ctk", domain: "ctk", …}, {variant: "full", domain: "v8", …},
 //  {variant: "probe", domain: "v8", …}, {variant: "wasm32-o2", domain: "llvm", …},
 //  {variant: "x86_64-o2", domain: "llvm", …}]
-full.functions()                // the program's own functions; {all: true} adds node's
-// [{name: "point", id: "point#…", tiers: ["interpreter", "baseline", "turbofan"],
-//   compiles: 1, deopts: 0},
-//  {name: "run", id: "run#…", tiers: ["interpreter", "turbofan"], compiles: 1,
-//   deopts: 0}, …]
+full.functions()                // the names full.function(name) takes
+// ["(top)", "point", "run"]
+full.functions({compiled: true})  // the functions TurboFan compiled
+// ["point", "run"]
+point.describe()                  // v8.v1: extent, bytecode, compiles, code objects
 point.tracks()
-// {stages: ["turbofan", "turboshaft", "codegen"], compiles: [0],
+// {stages: ["turbofan", "turboshaft", "codegen"],
 //  events: ["tier", "compile", "ic", "map", "feedback", "deopt", "note"]}
 sum.tracks()
 // {stages: ["middle", "backend"], events: ["remark", "note"]}
 ```
 
 A handle is a value that can be looked at at once. It builds plans; it is not one. (Tiers and compiles: doc 01 §2.6.)
+The `ctk` variant arrives in phase 4.
 
 ### 3.2 A first plan: a stage, its nodes, a count
 
@@ -237,9 +247,9 @@ q.run(pt.events("ic").select("type", "site.offset", "site.text", "from", "to", "
 
 q.run(add.events("deopt").select("compile", "reason", "site.offset", "feedbackAtCompile"))
 // [{compile: 0, reason: "not a Smi", "site.offset": 2,
-//   feedbackAtCompile: "BinaryOp:SignedSmall"},
+//   feedbackAtCompile: "BinaryOp BinaryOp:SignedSmall"},
 //  {compile: 3, reason: "not a Number or Oddball", "site.offset": 2,
-//   feedbackAtCompile: "BinaryOp:Number"}]
+//   feedbackAtCompile: "BinaryOp BinaryOp:Number"}]
 
 const wasm = a.variant("wasm32-o2").function("sum_squares")
 q.run(wasm.events("remark").where({type: "missed"}).first())
@@ -258,23 +268,28 @@ q.run(point.sites().where(s => s.offset >= 13 && s.offset <= 18))
 //  {offset: 15, text: "Mul r0, [2]", slot: 2, position: 278, …},
 //  {offset: 18, text: "Star4", slot: -1, position: -1, …}]
 point.site(37)                                   // eager: one site
-// {offset: 37, text: "Mul r0, [7]", slot: 7, feedback: "BinaryOp:Number", …}
+// {key: "point#55160ecf8fad@37", offset: 37, text: "Mul r0, [7]", slot: 7,
+//  feedback: "BinaryOp BinaryOp:Number", line: 9, column: 18, …}
 
 // Nodes are placed at sites; a TurboFan node through its origin chain (doc 01 §2.7).
 q.run(point.stages("turbofan").at("V8.TFLoadElimination").nodes({site: 37}))
-// [{id: "79", op: "NumberMultiply", …}]
+// [{id: 79, op: "NumberMultiply", …}]
 
-// trace(): from one node back to its site, one origin step per entry.
-q.run(point.stages("turbofan").at("V8.TFEarlyOptimization").node(77).trace())
-// [{node: "77", op: "Float64Mul", reducer: "TypedOptimization",
-//   phase: "V8.TFTypedLowering"},
-//  {node: "38", op: "SpeculativeNumberMultiply",
-//   label: "SpeculativeNumberMultiply[Number]"},
-//  {site: 21, text: "Mul r1, [3]", slot: 3, feedback: "BinaryOp:Number"}]
+// The chain itself: from one node back to its site, one origin step per entry.
+const n77 = q.run(point.stages("turbofan").last().node(77))
+n77.attrs.chain
+// [{phase: "V8.TFTypedLowering", node: 77, op: "Float64Mul",
+//   reducer: "TypedOptimization"},
+//  {phase: "V8.TFBytecodeGraphBuilder", node: 38, op: "SpeculativeNumberMultiply",
+//   bytecode: 21}]
+n77.site
+// {key: "point#55160ecf8fad@21", offset: 21, text: "Mul r1, [3]", slot: 3,
+//  feedback: "BinaryOp BinaryOp:Number", …}
 ```
 
-A V8 function's sites are its bytecode instructions. In LLVM, `trace()` has two entries: the instruction and its debug
-location.
+A V8 function's sites are its bytecode instructions. The first revision proposed a `trace()` verb for the chain; phase
+3 keeps the chain as a node attribute (`attrs.chain`) and its end as the node's `site`, which a plan reads like any
+other field.
 
 ### 3.6 Specs first, lambdas when needed
 
@@ -315,9 +330,9 @@ const moves = point.stages("turbofan").measure(q.count(q.nodes({op: ops}))).chan
 const view = q.bundle({nodesAt, moves})
   .doc({title: "Where do the float operations come from?"})
 
-view.params()
-// [{name: "phase", kind: "choice", choices: [11 turbofan phases], widget: "select", …},
-//  {name: "ops", kind: "regex", default: "^Float64", widget: "text", …},
+view.params()                // in the order the plan reaches them
+// [{name: "ops", kind: "regex", default: "^Float64", widget: "text", …},
+//  {name: "phase", kind: "choice", choices: [11 turbofan phases], widget: "select", …},
 //  {name: "minDelta", kind: "int", min: 1, max: 20, default: 1, widget: "slider", …}]
 q.run(view, {bindings: {phase: "V8.TFEarlyOptimization", ops: "Mul$"}})
 
@@ -328,6 +343,8 @@ const perFunction = q.choose(which, {
   run:   run.stages("turbofan").measure(fmul).changes(),
 })
 q.run(perFunction, {bindings: {function: "run"}})
+// run's own changes: Float64Mul +6 at SimplifiedLowering (point's four, inlined, and
+// two of run's), +1 at EarlyOptimization
 ```
 
 ### 3.8 Docs: static, computed, on results, for completion
@@ -340,12 +357,13 @@ const fmulDoc = fmul.doc({title: "machine float multiplies", unit: "nodes",
 // Supplied by the domain and computed from the live handle when read.
 point.doc()
 // {title: "point · v8 · full",
-//  summary: "mandel-900.js 204–404 · interpreter → baseline → turbofan
-//            · 1 compile · 0 deopts",
-//  members: [{name: "stages", signature: "stages(track, {compile})",
-//             choices: ["turbofan", "turboshaft", "codegen"]}, …,
-//            {name: "ics", from: "v8.v1", signature: "ics(spec)"}, …],
-//  unavailable: {}}
+//  summary: "compiled by TurboFan 1 time (opt ids 0) · mandel-900.js under node v22.23.5
+//            (V8 12.4.254.21-node.57) · tracks turbofan, turboshaft, codegen
+//            · events compile 6, feedback 30, ic 2, tier 17",
+//  members: [{name: "tracks", signature: "tracks()", from: "core", …}, …,
+//            {name: "ics", from: "v8.v1", signature: "ics(spec?)",
+//             summary: "the function's inline-cache events"}, …],
+//  unavailable: []}
 
 // Computed from a result: env.result is set when the doc of a result is read.
 const deopts = add.events("deopt").doc((plan, env) => ({
@@ -362,8 +380,8 @@ q.run(deopts).doc()
 
 // Completion reads the same registry: an object and a prefix, no parser.
 q.complete(point, "st")
-// [{insert: "stages(", signature: "stages(track, {compile})",
-//   summary: "the function's stages in one track, in order",
+// [{insert: "stages(", signature: "stages(track, options?)",
+//   summary: "the function's stages in one track, in order", from: "core",
 //   choices: ["turbofan", "turboshaft", "codegen"]}]
 q.complete(point.stages("turbofan"), "me")
 // [{insert: "measure(", signature: "measure(metric)", summary: "…"}]
@@ -376,35 +394,43 @@ A highlight names a site, and every site resolves to a position in the program's
 
 ```js
 point.stage("turbofan")
-// QueryError [unknownMethod]: a v8 function has no member stage; did you mean
-//   stages(track, {compile})?   fix: point.stages("turbofan")
+// QueryError [unknownMethod] a v8 function has no member stage; did you mean
+//   stages(track, options?)?
+//   fix: a.variant("full").function("point").stages(…)
 
 sum.ics()
-// QueryError [notInDomain]: ics() belongs to fragment v8.v1, and sum_squares is an
-//   llvm function; its event kinds are remark and note
-//   fix: sum.events("remark")
+// QueryError [notInDomain] ics() belongs to fragment v8.v1, and
+//   a.variant("x86_64-o2").function("sum_squares") is a llvm function; its tracks are
+//   backend, middle and its event kinds are remark, note
+//   fix: the grammar form is events("ic"); here:
+//   a.variant("x86_64-o2").function("sum_squares").events("remark")
 
 point.stages("turbofan").nodes({op: "Phi"})
-// QueryError [needStage]: nodes() selects inside one stage; stages(…) is a list of
-//   them   fix: .at("V8.TFTyper").nodes(…), .last().nodes(…),
-//   or .measure(q.count(q.nodes(…)))
+// QueryError [needStage] nodes() selects inside one stage;
+//   a.variant("full").function("point").stages("turbofan") is a list of stages
+//   fix: .at("<stage>").nodes(…), .last().nodes(…), or .measure(q.count(q.nodes({ … })))
 
 q.run(point.stages("turbofan").last().nodes().where(n => n.opcode === "Phi"))
-// QueryError [unknownField]: node field opcode; fields: id, op, label, inputs, site,
-//   attrs (the Turbolizer node's own fields are under attrs)
+// QueryError [unknownField] node field "opcode" is unknown.
+//   Valid: id, op, label, inputs, site, attrs
 
 q.run(point.stages("turbofan").where(s => s.nodes().length > 60))
-// QueryError [valueInLambda]: inside a run-time lambda a stage is a value, without
-//   nodes()   fix: .where(s => s.measures.nodes > 60)
+// QueryError [valueInLambda] inside a run-time lambda a stage is a value, without nodes()
+//   fix: .where(s => s.measures.nodes > 60), or measure a metric:
+//   .measure(q.count(q.nodes({ … })))
 
 point.events("deopt").count().value
-// QueryError [notEvaluated]: this is a plan (….count()); .value belongs to its
-//   result   fix: q.run(plan).value
+// QueryError [notEvaluated] this is a plan
+//   (a.variant("full").function("point").events("deopt").count()); .value belongs to
+//   its result   fix: q.run(plan).value
 
-// a variant captured without --log-ic:
-q.run(a.variant("full-nolog").function("point").events("ic"))
-// {status: "unavailable", reason: "missingLogIC",
-//  why: "this variant was captured without --log-ic", rows: []}
+// a variant captured with --v8-flags=--no-log-ic:
+q.run(a.variant("full-nolog").function("pt").events("ic"))
+// {kind: "rows", unit: "events", status: "unavailable", reason: "missingLogIC",
+//  why: "full-nolog was captured without --log-ic, so it has no ic events
+//        (that is not zero events)", count: 0, rows: []}
+a.variant("full-nolog").doc().unavailable
+// [{kind: "ic", flag: "--log-ic"}]
 ```
 
 ### 3.10 Fragments: shorthands and extensions
@@ -416,7 +442,8 @@ const floatMoves = fn =>
 q.run(floatMoves(run))
 
 // A fragment adds a name, a version, docs, and a place on handles and rows.
-// The v8 domain ships its shorthands this way (doc 01 §5.5):
+// The v8 domain ships its shorthands this way (doc 01 §5.5; an excerpt: v8.v1 also has
+// feedback, compiles and describe):
 q.fragment("v8.v1").on("v8.function", {
   ics:     (fn, spec) => fn.events("ic").where(spec || {}),
   deopts:  fn => fn.events("deopt"),
@@ -458,7 +485,7 @@ q.run(q.compare(changed(x86), changed(wasm)).matchOn("name")
 const noInline = a.variant("full-noinline").function("run")
 q.run(q.compare(run.stages("turbofan").measure(fmul),
                 noInline.stages("turbofan").measure(fmul)).matchOn("stage"))
-// one row per phase: {stage, only, left: {value, …}, right: {value, …}}
+// one row per phase: {stage, only, left: [{value, …}], right: [{value, …}]}
 ```
 
 The first query is today's `a.comparePasses` (doc 01 §1.1) written in the grammar.
@@ -472,8 +499,8 @@ q.run(pt.events("ic")
   .join(probe.events("map").where({type: "Transition"}),
         {on: {left: "map", right: "to"}, as: "madeBy"})
   .select(e => ({key: e.key, map: e.map, madeBy: e.madeBy.map(m => m.name)})))
-// [{key: "x", map: "0x3041e6c92c89", madeBy: ["y"]},
-//  {key: "y", map: "0x3041e6c92c89", madeBy: ["y"]}]
+// [{key: "x", map: "0xaa910c18171", madeBy: ["y"]},
+//  {key: "y", map: "0xaa910c18171", madeBy: ["y"]}]
 
 // apps/js's work list: per instruction with feedback, V8's feedback, what TurboFan
 // made of it, and what apps/js made of it (doc 01 §6.4).
@@ -524,8 +551,8 @@ c.nodes({op: "Float64Mul"}).forEach(n =>
 
 // A note is an event of kind "note": the next plan reads what was written.
 q.run(point.events("note").where({tag: "fmul"}).select("site.offset", "text", "by"))
-// [{"site.offset": …, text: "machine multiply from V8.TFSimplifiedLowering",
-//   by: {session: "…", cell: …}}, …]
+// [{"site.offset": 21, text: "machine multiply from V8.TFSimplifiedLowering",
+//   by: {session: "…", cell: …, time: "…"}}, …]
 ```
 
 (The phase and its changes: doc 01 §2.7.)
@@ -536,8 +563,8 @@ q.run(point.events("note").where({tag: "fmul"}).select("site.offset", "text", "b
 q.use(speculation)
 a.variants({domain: "v8"}).forEach(d => {
   const v = a.variant(d.variant)
-  v.functions({compiled: true}).forEach(f => {
-    const c = v.function(f.id).stages("turbofan").cursor()
+  v.functions({compiled: true}).forEach(name => {
+    const c = v.function(name).stages("turbofan").cursor()
     const speculative = c.nodes({op: /^Speculative/})   // in the first phase
     c.last()
     speculative.forEach(n => {
@@ -621,7 +648,8 @@ for anything a spec cannot say; a lambda that reads a parameter names it in `dep
 `q.compare(left, right)` keeps today's meaning when both arguments are value plans (`60-compare-params-module.js:57-120`).
 When both are row plans, it matches the two lists by `.matchOn(key)` (field paths; the default for stage rows is
 `name`, for measurements `stage`) and returns one row per key: `{<key>, only: "left" | "right" | "both", left, right}`,
-in the left side's order, then the keys found only on the right. `percentChange` and `asEndpoints` apply to value
+in the left side's order, then the keys found only on the right. `left` and `right` are arrays of the rows with that
+key on each side, as a join nests them (§4.3), so a key repeated on one side loses nothing. `percentChange` and `asEndpoints` apply to value
 comparisons only.
 
 ### 4.5 Parameters
@@ -793,7 +821,11 @@ The work is doc 01's phase 2 (the core query surface, on LLVM), with the query s
 
 ### 7.1 Phase 2: the core surface, on LLVM
 
-New core query files, concatenated with today's in file-name order (doc 01 §4.5):
+New core query files, concatenated with today's in file-name order (doc 01 §4.5). As built, they are
+`45-domains-and-nouns.js`, `62-joins-compare-choose.js`, `72-fragments-docs-diagnostics.js` and
+`76-cursors-and-notes.js` in `pkg/traceapi/query/`, numbered after the files whose classes they use (a class is not
+hoisted); the llvm domain's files are `pkg/llvm/query/65-passes-remarks-capture.js` and `74-llvm-domain.js`, and the v8
+domain's is `pkg/v8/query/82-v8-domain.js`. The plan was:
 
 | file | contents |
 | --- | --- |
@@ -834,6 +866,10 @@ The v8 domain's query files register it (tracks, sites, event kinds, snapshots r
 `v8.v1` fragment and register its docs and run-local fields (doc 01 §5.5). Doc 01 §8.3's golden queries are written in
 the grammar, and §3.2 to §3.9 of this document run as tests on the probe and mandel fixtures.
 
+*As built* (commits a9cc977, f79464b and 4c30702): `pkg/v8/query_test.go` runs §3.1 to §3.11 and §3.13 on the fixture, with
+the outputs above. Two changes came from running them: `functions()` returns names, with `{compiled: true}` added,
+and the origin chain is `attrs.chain` instead of a `trace()` verb (§3.5).
+
 ### 7.3 Phase 4: the ctk domain and the cross-domain join
 
 The ctk domain registers tracks `ign`, `tjs` and `mid` and sites from `loc`. §3.12's work list is a golden query: every
@@ -843,12 +879,15 @@ op of `point` with a slot joins to exactly one site, and the six multiplies appe
 
 ## 8. Open questions
 
-- **Proxy cost in goja**: measured in phase 2 (§7.1) before plans go through the Proxy factory.
-- **`events` or a new word** for events at sites: decided before phase 3 makes the verb public (A7).
+- **Proxy cost in goja**: measured in phase 2 (diary Step 11), about 4 µs per call while a plan is built and nothing
+  per row; plans go through the Proxy factory.
+- **`events` or a new word** for events at sites: phase 3 kept `events`. A v8 handle has no dumps, so the word has one
+  meaning there, and a track name given to it is an `unknownKind` that lists the v8 kinds (A7).
 - **Which debug location is an LLVM site** when an instruction was inlined: the innermost location or the outermost
   `inlinedAt`. Decided in phase 2, with the fixture.
-- **Sites of inlined TurboFan nodes**: whether `origin.bytecodePosition` of a node from an inlined function is an
-  offset in the inlined function's bytecode (doc 01 §8.6). Checked in phase 3 on `run`, which inlines `point`.
+- **Sites of inlined TurboFan nodes**: answered in phase 3. `origin.bytecodePosition` of a node from an inlined
+  function is an offset in the inlined function's bytecode, so such a node's site names the inlined function (doc 01
+  §8.6; a golden test on `run`, which inlines `point`).
 - **Notes beyond a session**: an overlay file per capture would let several sessions share notes. Not now;
   `results.save` covers it.
 - **`codegen` stages as nodes**: the instruction sequences could become nodes; for now they are text.

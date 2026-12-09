@@ -23,8 +23,12 @@ RelatedFiles:
       Note: The LLVM capture runner that moves behind the domain interface
     - Path: repo://pkg/traceplugin/plugin.go
       Note: The plugin boundary a domain extends
+    - Path: repo://pkg/v8/capture.go
+      Note: '§5.2 as built: the node run, flags, stdout stream, --keep program'
+    - Path: repo://pkg/v8/model.go
+      Note: '§5.3-5.4 as built: function ids, sites, compiles, origin chains'
 ExternalSources: []
-Summary: How trace-repl works today, what V8 (node 22.23.5) exposes about a function's way through Ignition, inline caches, maps, TurboFan's phases and deoptimization, and how to add a v8 domain beside the LLVM code by splitting trace-repl into a generic core and domains, with joins to compiler-toolkit's apps/js. Second revision: snapshots, tracks, sites and file references in the core; canonical keys; the query API moved to design-doc 02.
+Summary: 'How trace-repl works today, what V8 (node 22.23.5) exposes about a function''s way through Ignition, inline caches, maps, TurboFan''s phases and deoptimization, and how to add a v8 domain beside the LLVM code by splitting trace-repl into a generic core and domains, with joins to compiler-toolkit''s apps/js. Second revision: snapshots, tracks, sites and file references in the core; canonical keys; the query API moved to design-doc 02.'
 LastUpdated: 2026-12-09T13:05:33-05:00
 WhatFor: Starting the core/domain split or the v8 domain; understanding what V8's traces contain and how they join
 WhenToUse: Before writing code in phases 1 to 5 of TRACE-002, or before reading a V8 capture by hand
@@ -585,7 +589,10 @@ TurboFan's graph to Turboshaft.
 #### What TurboFan did to mandel, phase by phase
 
 `scripts/02-turbo-phases.py` prints, for each graph phase, the node count and the opcodes whose counts changed since the
-previous phase. For `point` (observed, lists shortened):
+previous phase. It counts live nodes: Turbolizer also prints nodes no longer reachable from the graph's end, with
+`"live": false`, and EarlyOptimization has two of them, so it holds 93 nodes in all. The v8 domain counts and queries
+live nodes only, and gives the dead ones' number as `measures.dead` (phase 3). For `point` (observed, lists
+shortened):
 
 ```text
  0 graph V8.TFBytecodeGraphBuilder    nodes= 60
@@ -1299,58 +1306,81 @@ bytecode, the log formats and the phase names are those of 12.4.254.21. It finds
 
 ### 5.2 Capture
 
-*Proposed* steps of `Domain.Capture` for one variant:
+*As built* in phase 3 (`pkg/v8/capture.go`). This replaced the proposal of the first revision in three places, each
+noted below: stdout is one stream, not two; v8.log is a plain file, not a stream; and the variant's flags come last.
+`capture` does, for one variant:
 
 ```text
-1. write the program text to work/<variant>/program.js; record its sha256
-2. in work/<variant>/, with stdout and stderr going to files (never pipes), run
-     node <variant flags> \
-       --no-logfile-per-isolate --logfile=v8.log \
+1. find node (--node, else ~/.cache/ctk-js/node-v22.23.5-linux-<arch>/bin/node, else node on PATH) and
+   refuse it unless process.versions.v8 is 12.4.254.21
+2. in a temporary directory, copy the program under its base name and write the embedded driver.cjs;
+   with stdout and stderr going to files (never pipes), run
+     node --no-logfile-per-isolate --logfile=v8.log \
        --log-ic --log-maps --log-deopt --log-feedback-vector --log-function-events \
-       --trace-turbo --trace-turbo-path=turbo --trace-turbo-filter=<filter, default *> \
+       --trace-turbo --trace-turbo-path=turbo \
        --print-bytecode --print-bytecode-filter=* \
-       --trace-deopt-verbose --trace-opt-verbose \
-       --allow-natives-syntax driver.cjs
-   with CTK_PROGRAM=program.js and CTK_OUT=program.out in the environment
-3. split stdout by line shape into two streams, "bytecode" and "trace" (below)
-4. gzip and index each stream; gzip v8.log as a stream with a coarse index;
-   gzip each turbo/*.json into the variant's files{}
-5. write the variant manifest: compiler "v8", inputs, tools {node, v8}, steps,
-   modules {"initial": program.js}, streams {bytecode, trace, log},
-   files {turbo/..., program.out}
+       --trace-deopt-verbose --trace-opt-verbose --allow-natives-syntax \
+       --trace-turbo-filter=<--turbo-filter, default *> \
+       <--v8-flags> driver.cjs
+   with PROGRAM=<base name> and PROGRAM_OUT=program.out in the environment and NODE_OPTIONS empty
+3. parse stdout, v8.log and every turbo/*.json; with --keep program, drop node's own records (below)
+4. write the variant: stream "stdout" (generic dialect) indexed at each listing and trace line;
+   files v8.log, program.out, stderr.txt (when not empty) and turbo/<name>.json, gzipped;
+   module "initial" = the program
+5. write the manifest: compiler "v8", target "node v22.23.5", level = the --v8-flags or "default",
+   tools {node, v8}, the step's command, the stream's command (node and its flags)
+6. reopen the capture, verify every digest, and run the domain's Open on it: a capture the domain
+   cannot join is an error at capture time, not at serve time
 ```
 
-With `--into DIR`, the same steps write into an existing capture, and the core merges the manifests and verifies the
-capture again (§4.4).
+With `--into DIR`, the same steps write into a staging directory and the core moves the variant in, merges the
+manifests and verifies the capture again (§4.4). A capture can therefore hold LLVM and V8 variants side by side; the
+fixture `pkg/v8/testdata/capture-v8` holds two V8 variants, and a test merges it into the LLVM fixture.
 
 **Why a driver.** The program's `console.log` and V8's traces share stdout: mandel's checksum, `3854354`, is line 8029
 of the capture's 573 KB of stdout. compiler-toolkit solved this in `apps/js/src/driver.cjs`: the driver reads the
 program, redirects `process.stdout.write` to the file `CTK_OUT`, compiles the program with `vm.compileFunction`, and
 marks it with `%DebugPrint`, so the program's output never mixes with V8's and the program's top-level function can be
-found by its SharedFunctionInfo address. The v8 domain embeds a driver that behaves the same way. That has a second
-benefit, verified for this ticket: the program's functions then have exactly the bytecode compiler-toolkit captured.
-`scripts/04-ctk-bytecode-join.sh` ran apps/js's driver and a plain `node mandel-900.js` and compared the listings with
-addresses masked: `point: identical (47 instructions)`, `run: identical (48 instructions)`, and on the probe
-`pt: identical (5 instructions)` (observed).
+found by its SharedFunctionInfo address. The v8 domain embeds a driver that behaves the same way, with the variables
+renamed `PROGRAM` and `PROGRAM_OUT`. That has a second benefit, verified for this ticket: the program's functions then
+have exactly the bytecode compiler-toolkit captured. `scripts/04-ctk-bytecode-join.sh` ran apps/js's driver and a plain
+`node mandel-900.js` and compared the listings with addresses masked: `point: identical (47 instructions)`,
+`run: identical (48 instructions)`, and on the probe `pt: identical (5 instructions)` (observed). Because the program is
+compiled as a function body, its top-level code is a function too: the domain names it `(top)`, and it is anonymous to
+`--trace-turbo-filter`.
 
-**Splitting stdout.** The bytecode listing's lines have fixed shapes: `[generated bytecode for function: …]`,
-`Bytecode length:`, `Parameter count`, `Register count`, `Frame size`, instruction lines, `Constant pool` and its
-entries, `Handler Table` and its rows, `Source Position Table`. compiler-toolkit's `listing.ts` already parses them.
-Every other line belongs to the traces: `[bailout …]`, `[marking …]`, `[compiling method …]`, `Begin compiling method …
-using TurboFan`, and the frame translation lines. The **bytecode** stream gets one index entry per function,
-`{offset, header: "[generated bytecode for function: point (0x…)]", pass: "bytecode", function: "point"}`, in the
-existing `generic` dialect. The **trace** stream gets one entry per `[bailout`, `[marking`, `[compiling method` and
-`[completed compiling` line, with `pass` set to `deopt`, `mark`, `compile` or `completed`. Both reuse today's
-verified-stream code unchanged.
+**Flag order.** V8 reads flags in order and the last one wins, so the variant's own flags come after the tracing flags.
+`--v8-flags=--no-log-ic` therefore turns a kind off, and the domain reads the effective flags back from the stream's
+command (`--x` and `--no-x`, the last of them winning) to mark the kinds the run did not record as unavailable (§5.5).
+The first revision put the variant's flags first, where they could not turn a tracing flag off.
 
-**The log stream.** v8.log is 18 MB per run, mostly node's startup. It is kept whole, since it is the evidence, as a
-stream with a `v8-log` dialect whose index marks each `script-source` and each `code-creation` of the program's
-scripts, so that a query need not scan node's startup. The parser reads it once at `Open`.
+**One stdout stream, not two.** The first revision split stdout by line shape into a `bytecode` stream and a `trace`
+stream. That would lose the order of the two kinds of line, which the join needs: the k-th `[completed compiling` line
+for a function belongs to its k-th compile. It would also leave no stored copy of stdout as V8 wrote it. The capture
+stores stdout whole, as one stream in the `generic` dialect, with one index entry per listing
+(`{offset, header: "[generated bytecode for function: point (0x…)]", pass: "bytecode", function: "point"}`) and one
+per `[marking`, `[compiling method`, `[completed compiling` and `[bailout` line (`pass` set to `mark`, `compile`,
+`completed` or `deopt`). Every listing and trace line is thus citable by a stream reference, and `Open` rebuilds the
+text from the stream's verified entries.
 
-**Filters.** `--trace-turbo-filter` takes one pattern (§2.2). The default is `*`; on the probe and on mandel that
-compiled only the program's own functions. When node's own functions also reach TurboFan in a longer run, the capture
-keeps their files too, and queries select by script. A filter given to `capture` (`-f point`) is passed through as it
-is.
+**v8.log is a plain file.** A stream needs a dialect whose index headers the core checks, and the log's records are
+one per line with no header lines to index. It is stored in the variant's `files` under its SHA-256, which `serve`
+checks before it listens, and parsed whole at `Open`. An event from the log cites it as `{variant, file: "v8.log", fileSHA,
+entry}`, where `entry` is the line number; an event from a trace line cites the stdout stream's entry
+(`{variant, phase: "stdout", streamSHA, ordinal, start, end}`), as a pass dump is cited (observed on the fixture).
+
+**Keeping node's own records.** v8.log is 18 MB per run and stdout about 550 KB, nearly all of both node's startup.
+`--keep all` (the default) stores them whole: about 1.2 to 1.3 MB per variant after gzip. `--keep program` keeps only
+the records of the program's script: code objects whose script is the program's, the records whose pc or address
+falls inside them, the program's listings and trace lines, and the Turbolizer files of the program's functions. It
+stores 194 KB for mandel and 309 KB for the probe (observed). The note on the stream and the file says which mode made
+them, since a dropped record can no longer be cited.
+
+**Filters.** `--trace-turbo-filter` takes one pattern (§2.2): `*`, a name, `prefix*`, `-name` (all but one), `-` (all
+but anonymous functions, which leaves out the top-level code's compiles) or the empty pattern (anonymous functions
+only). The default is `*`; on the probe and on mandel that compiled only the program's own functions. The probe in the
+fixture was captured with `-`: its top-level compiles 2 and 4 would add about 230 KB of Turbolizer JSON, and their
+deopts are kept without graphs.
 
 ### 5.3 The data model after parsing
 
@@ -1852,6 +1882,16 @@ Tests:
 Validation: the golden queries pass on a fresh capture, `go test ./...` passes, and the checks of phases 1 and 2 still
 pass.
 
+*As built* (commits a9cc977, f79464b and 4c30702; diary Step 12). The files differ from the plan: `stdout.go` parses the listing
+and the trace lines together, since they share one stream; `model.go` builds functions, sites, compiles and stage
+records, and `events.go` the events, in place of `join.go`; `domain.go` is the bridge. The fixture is one capture of
+both programs with `--keep program` (330 KB with mandel), not excerpts, so the golden queries run on what `capture`
+writes. Tests: parser tests on record lines of §2; a test that every feedback slot the bytecode table names exists in
+the logged vectors with a kind that fits the instruction; the facts of §2 as golden queries; design-doc 02 §3's
+examples; two domains in one capture; an unavailable kind; an end-to-end capture of the probe that skips without node
+22.23.5; and a test that each of the seven scripts in `examples/v8` answers on the fixture what the help page
+`trace-repl help trace-repl-v8` shows. The LLVM examples' outputs are unchanged from the baseline of phase 1.
+
 ### 8.4 Phase 4: the ctk domain and joins
 
 Tasks:
@@ -1880,24 +1920,33 @@ data is used.
   do". Timing comes from runs without tracing flags, never from a capture.
 - **Bytecode identity across drivers** was verified for three functions of two programs. Once phase 4 exists, a test
   should check it for every corpus program compiler-toolkit has. The function id of §5.4 depends on it.
-- **Node's own code in the log.** 18 MB per run, nearly all of it startup. If capture size matters, an option can drop
-  records outside the program's scripts at capture time. The default keeps them, because a dropped record cannot be
-  cited.
+- **Node's own code in the log.** 18 MB per run, nearly all of it startup. Phase 3 added `--keep program`, which drops
+  records outside the program's script at capture time (§5.2). The default keeps them, because a dropped record cannot
+  be cited.
 - **The classification of query files** (§3.5) is from their headers; phase 1 may find LLVM assumptions in files
   classed as generic.
-- **Open:** whether `run`'s two `ChangeInt32ToTagged` nodes (feeding Phis at script positions 456 and 545) can ever
-  allocate. This build has pointer compression off (`v8_enable_pointer_compression` is 0), so its Smis are 32-bit, and
-  an int32 should always fit one; the domain should be able to show this from the final machine graph.
-- **Open:** whether the 28 `turboshaft_custom_data` entries become parsed attributes of their Turboshaft stage, or are
-  kept as text.
-- **Open:** whether the `origin.bytecodePosition` of a node from an inlined function is an offset in the inlined
-  function's bytecode. `sourcePosition.inliningId` suggests so; it was not observed. Phase 3 checks it on `run`, which
-  inlines `point`, because the sites of inlined nodes depend on it.
+- **Answered in phase 3:** `run`'s two `ChangeInt32ToTagged` nodes (sites `run@4`, `Ldar a0`, and `run@43`,
+  `LdaSmi.Wide [256]`) do not allocate in this compile. Turboshaft's machine lowering turns them into `TaggedBitcast`
+  operations at the same sites, no Turboshaft phase of `run` has an `Allocate` operation, and its five `Call`s are the
+  interrupt and stack checks of §2.7 (observed on the fixture with the grammar: `run.stages("turboshaft")` measured
+  and filtered by opcode). This build has pointer compression off, so its Smis are 32-bit and an int32 always fits one.
+- **Answered in phase 3:** the `turboshaft_custom_data` entries become attributes of the Turboshaft stage before them:
+  `attrs.properties`, `attrs.types`, `attrs.representations` and `attrs.uses` of each operation.
+- **Answered in phase 3:** the `origin.bytecodePosition` of a node from an inlined function is an offset in the inlined
+  function's bytecode. In `run`'s compile, which inlines `point`, the inlined loop's `Loop` node at `V8.TFInlining`
+  names offset 6, and offset 6 of `point` is `LdaSmi [50]`, the `50` of `k < 50` (observed; a golden test). The site of
+  such a node therefore names the inlined function, and two of `run`'s five calls are `point`'s.
+- **Found in phase 3:** a Turboshaft operation's origin `{phase: P, nodeId: n}` names operation `n` of P's input graph:
+  the previous Turboshaft phase's, or for the first Turboshaft phase the last graph phase of TurboFan. The origin chain
+  therefore continues across the switch between the two IRs, and every `FloatBinop` of `point`'s first Turboshaft phase
+  reaches an arithmetic instruction of its bytecode (observed). This was checked on `point` and `run`, not proven for
+  every phase V8 may run.
 - **The two meanings of `events`.** Today's `events(phase)` (dumps) and the grammar's `events(kind)` (events at sites)
-  share a name, kept apart by `core.domain` (§4.3, design-doc 02 §4.10). If that confuses users in phase 2, the new
-  verb can be renamed before phase 3 makes it public.
-- **Proxy cost.** Design-doc 02 returns every public object through a Proxy for its diagnostics; phase 2 measures the
-  cost in goja before plans, and not only handles, go through it.
+  share a name, kept apart by `core.domain` (§4.3, design-doc 02 §4.10). Phase 3 kept the name: the v8 domain has no
+  dumps, so on a v8 handle `events` has only the grammar's meaning, and an LLVM track name given to it is refused as an
+  `unknownKind` that lists the v8 kinds.
+- **Proxy cost** was measured in phase 2 (diary Step 11): about 4 µs per call while a plan is built and nothing per
+  row, so plans go through the Proxy factory too.
 
 ---
 
