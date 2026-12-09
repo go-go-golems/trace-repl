@@ -1531,3 +1531,23 @@ branch since phase 1: every package it added lacked its generated `logcopter.go`
 
 ### Remaining requirements and next action
 - compiler-toolkit's checkpoint r3060 is running; its verdict goes into #55 and CTK-JS-TRACE-REPL's diary (Step 3).
+
+## Step 16: CI's vulnerability check: Go 1.26.12
+
+PR #1's Go Vulnerability Check failed: govulncheck reported 11 vulnerabilities, all in the standard library of Go
+1.26.6, the version `go.mod` names and CI builds with. Raising it to 1.26.12, the latest 1.26 release, fixes them.
+
+### Prompt Context
+**User prompt (verbatim):** "Address failing test:
+https://github.com/go-go-golems/trace-repl/actions/runs/48411356276/job/148687540508?pr=1"
+
+### Evidence and commits
+- The job's log: GO-2026-6859 (`net/http`, fixed in go1.26.11), GO-2026-6809 (`crypto/x509`, go1.26.10), and nine
+  fixed in go1.26.9 (seven in `net/http`, one each in `crypto/tls` and `net/textproto`); "Your code is affected by 11
+  vulnerabilities from the Go standard library." `go.mod` was the only pin (`go 1.26.6`).
+- `go mod edit -go=1.26.12`; with `GOTOOLCHAIN=auto` the go command fetched go1.26.12. `go run
+  golang.org/x/vuln/cmd/govulncheck@latest ./...`: "Your code is affected by 0 vulnerabilities." `go test ./...`: all
+  pass; `golangci-lint --new-from-rev=origin/main` (a binary built with go1.26.6): 0 issues; logcopter-check and
+  glazed-lint: clean. Commit 0246f32, pushed.
+- CI on 0246f32: Go Vulnerability Check passes, as do test, CodeQL and TruffleHog. lint, GoSec and Dependency Review
+  still fail as on `main` (PR #1's description says why).
