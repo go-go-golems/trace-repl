@@ -724,3 +724,119 @@ small as domains are added.
 
 - Worktree: `/home/manuel/code/wesen/go-go-golems/trace-repl-v8-design`, branch `trace-002/v8-design` at a696f40.
 - Doc 01 is now 2,008 lines (16,700 words); doc 02 is 857 lines (6,800 words).
+
+## Step 10: Phase 1 — a domain boundary, the llvm domain, plain files and `capture --into`
+
+Implementation begins. Phase 1 moves the code that only LLVM uses behind a domain boundary, and adds the pieces V8 will need: plain files in the capture format, a citation into them, and `capture --into`. It was not supposed to change any behaviour. The example scripts print byte-identical output before and after, and the whole test suite passes.
+
+The design (doc 01 §8.1) asks for more physical movement than I did. `summary.go`, `renames.go` and `remarks.go` stay in `tracearchive`, and the llvm domain calls them as methods of `*Archive`. That is the deviation worth reviewing; the reason is under Why.
+
+### Prompt Context
+
+**User prompt (verbatim):** "Implement, commit at appropriate intervals and keep a detailed diary as you work (using the diary format from the skill)"
+
+**Assistant interpretation:** Build the phases of design-doc 01 §8 and doc 02 §7 in the `trace-002/v8-design` worktree, in order. Commit at each phase boundary, and write a diary step per milestone in the investigation format.
+
+**Inferred user intent:** Turn the design into working code that can be reviewed phase by phase, with a record of what was decided along the way and why.
+
+**Commit (code):** a71c6a6 — "Domains: a tracedomain boundary, the llvm domain, plain files and capture --into"
+
+### What I did
+
+- **Baseline (before any change):**
+  - Built the baseline binary: `GOWORK=off go build -o $S/base/trace-repl ./cmd/trace-repl`.
+  - Captured `examples/capture/sum.c` into `$S/capture-sum`.
+  - Recorded `TRACE_REPL=$S/base/trace-repl SHOW=1 examples/capture/run-all.sh $S/capture-sum` to `$S/base/run-all.out`: 7 scripts ok, sha256 `fb083327e03a9178a93acbb847a0018201ce8836d710d1ddb11d83512596c1b5`.
+  - `GOWORK=off go test ./... -count=1`: every package ok.
+  - `S` is `/tmp/claude-1000/s/421443143201/scratchpad/trace002`.
+- **`pkg/tracedomain/domain.go` (new):**
+  - `Domain{Name(); Open(*tracearchive.Archive) (Data, error)}`.
+  - `Data{Bridge(vm, copyJSON) map[string]any; QueryFiles() fs.FS}`.
+- **`pkg/llvm/domain.go` (new):**
+  - `llvm.Domain`. Its `Data.Bridge` returns the six LLVM-only bridge methods that `traceapi.Install` used to define: `timeline`, `passTotals`, `comparePasses`, `remarkPhases`, `remarks`, `renames`.
+  - `QueryFiles` serves `pkg/llvm/query/`, moved there with `git mv`: `pkg/traceapi/query/65-passes-remarks-capture.js` → `pkg/llvm/query/65-passes-remarks-capture.js`.
+- **`pkg/traceapi/install.go`:**
+  - `library` is now a function of the domains. It gathers the core's `query/*.js` and every domain's files, refuses a duplicate file name, sorts the names, and wraps them in the same `(function (root, bridge) {…})` as before.
+  - `Install(vm, archive, domains ...tracedomain.Data)` merges each domain's bridge methods into the bridge, refusing a name already defined.
+  - `hasBridge`/`requireBridge` moved from query/65 into `query/00-errors-bridge-caches.js`, since every domain needs them.
+- **`cmd/trace-repl/serve.go`:**
+  - `var domains = []tracedomain.Domain{llvm.Domain{}}`.
+  - `newService` opens each domain after `Verify` and passes the data to `Install`.
+- **Plain files (`pkg/tracearchive/files.go`, new):**
+  - `VariantManifest.Files map[string]FileSpec` (`json:"files,omitempty"`).
+  - `Archive.Files/FileSpec/File/FileRef`; `verifyFiles` is called from `Verify`.
+  - `FileRef{Variant, File, FileSHA, Entry}`.
+  - `Archive.Compiler(variant)`: an empty compiler, or a ticket-layout variant, means `llvm`. Also `VariantsOf(compiler)`.
+  - New stats keys `fileLoads` and `fileBytes`.
+- **Merge (`pkg/tracearchive/merge.go`, new):** `Merge(target, source)` moves the source's variant directories into the target, rewrites the target's manifest, then reopens and verifies it.
+- **`cmd/trace-repl/capture.go`:**
+  - `--into DIR`; `--domain auto|llvm` (auto chooses by the inputs' extensions).
+  - `-o` is no longer required, but exactly one of `-o`/`--into` is.
+  - `staged()` captures into `os.MkdirTemp` beside the target, then calls `Merge`.
+  - The LLVM body moved into `captureLLVM`.
+- **Tests:**
+  - `pkg/tracearchive/files_test.go`: plain files verified and cited; a damaged file fails `Verify`; `Compiler`; `Merge` adds a variant; `Merge` refuses a duplicate name before moving anything; `Merge` refuses a file outside the variant's directory.
+  - `pkg/traceapi/domains_test.go`: helper `llvmData`; `install_test.go` and `workbook_test.go` pass it to `Install`.
+- **Help pages:**
+  - `pkg/doc/05-trace-repl-capture.md`: `--into`, `--domain`, plain files.
+  - `pkg/doc/03-trace-repl-js-api.md`: the two new stats keys.
+
+### Why
+
+- **The summaries stay in `tracearchive`.** `FunctionTimeline`, `PrintedFunctions`, `Renames` and `Remarks` read the archive's private stream records (`a.streams`, the `sync.Map` summary cache, `remarkFile`). Moving them to `pkg/llvm` would mean exporting those internals, or adding an accessor layer whose only user is the move. AGENT.md says not to add adapters without a requirement. The boundary that matters is between the query engine and the domain: which bridge methods and query files a session gets. That boundary is now real and enforced, because a collision fails `Install`. What stays shared is Go code in one package, not behaviour any session sees.
+- **Domains are installed in every session, whatever the capture holds.** `llvm.Domain.Open` is cheap, and the LLVM query surface must stay identical for the baseline to hold. Installing a domain's files only when the capture has its variants would change `q.help()` and the surface listing per capture. The design leaves that open, and I'd rather decide it with the second domain in hand.
+- **Plain files get their own map instead of becoming streams.** A stream has an index of dump headers and a dialect. A V8 Turbolizer JSON or `v8.log` is read whole by its domain. Forcing it into a stream would mean a fake index.
+- **Why `--into` stages its capture in a sibling directory.** `Merge` uses `os.Rename`, which needs one filesystem. A sibling of the target also gives the move a single point where it is all or nothing per variant. The previous manifest is kept as `.manifest.json.before-merge` until the merged capture verifies.
+
+### What worked
+
+- Example outputs after the change are byte-identical to the baseline: `fb083327e03a9178a93acbb847a0018201ce8836d710d1ddb11d83512596c1b5` on both sides (`cmp` silent).
+- `GOWORK=off go test ./... -count=1`: all 12 packages ok.
+- `--into` by hand, from `examples/capture`:
+  - `trace-repl capture sum.c -f sum_squares -t riscv32 --into $S/into` printed one row: `riscv32-o2 | 117` middle dumps. The manifest then lists `['riscv32-o2', 'wasm32-o2', 'x86_64-o2']`, with the name `capture-sum` unchanged. No staging directory was left behind.
+  - Repeating the same command was refused: `… already has a variant "riscv32-o2"; choose another variant name`.
+  - Passing both `-o` and `--into` was refused: `give either --output DIR (a new capture) or --into DIR (an existing capture to add variants to)`.
+  - `capture foo.js -o …` was refused: `cannot tell the compiler domain of foo.js from its extension; pass --domain`.
+- Lint: `golangci-lint run --new-from-rev=1fdd6a0 ./...` reports 0 issues after the fix below, and `make glazed-lint` is clean.
+
+### What didn't work
+
+- **The PicoCalc-evidence tests could not be run.** I tried `TRACE_REPL_PICOCALC_ROOT=/home/manuel/code/wesen/2026-11-24--compiler-workbench/vendor/ds-js-os` (the only `ds-js-os` on this machine). Every PicoCalc test failed with `… is not a ds-js-os checkout: stat …/vendor/ds-js-os/ttmp: no such file or directory`: that vendored copy has no `ttmp/`. Without the variable those tests skip, so `install_test.go`'s `TestCompilerEvidence` and `workbook_test.go` have not run against the moved bridge methods. The capture fixture tests and the examples cover the same methods (`timeline`, `passTotals`, `comparePasses`, `remarks`) on `capture-sum`.
+- **The first lint run reported 51 issues.** With `--new-from-rev=1fdd6a0`, only one was new: `cmd/trace-repl/capture.go:167:20: Error return value of os.RemoveAll is not checked (errcheck)`. I fixed it as `defer func() { _ = os.RemoveAll(stage) }()` and amended the unpushed commit. The other 50 (errcheck 28, nonamedreturns 9, predeclared 6, exhaustive 4, staticcheck 3) are already on main.
+- **No pre-commit hook ran.** `.git/hooks` has only samples, and `core.hooksPath` is unset, so `lefthook` is not installed in this clone. I ran `golangci-lint` and `glazed-lint` by hand instead. The summary I resumed from said the hook runs `make lint` and `make test`; that is true only where lefthook is installed.
+
+### What I learned
+
+- `traceapi.Install` was already one bridge object plus one concatenated script. A domain boundary therefore costs very little: two maps merged with a collision check. The JS side needed no change at all, because query files share one scope and find each other by name.
+- `Archive.Compiler` must call a variant without a compiler, and every ticket-layout variant, `llvm`. Otherwise every capture written before domains existed would belong to no domain.
+
+### What was tricky to build
+
+- **The file order of query files across packages.** The core's files are `00`–`80`, and query/65 depends on names from `10`–`60` and is used by `80` (`remarkPhases`, `remarksAvailable`, `hasBridge`). Because `library` sorts names across all sources, a domain file keeps its place in the sequence wherever it lives. `80-help-and-surface.js` still calls `remarkPhases`, an llvm-domain function, from the core. That holds while llvm is installed in every session. Phase 2's `core.domain` registration should replace the direct call with a lookup.
+- **`Merge` checks every path before moving anything.** A variant whose manifest names a file outside `<variant>/` would be moved incompletely. So `variantPaths` collects modules, streams with their indexes, remarks and files, and `Merge` refuses before the first rename.
+
+### What warrants a second pair of eyes
+
+- `staged()` puts the staging directory beside the target. If the target is a symlink to another filesystem, `os.Rename` fails with `EXDEV` after the capture ran, and the new capture is lost with the staging directory. I could not test that here.
+- `Merge` writes `.manifest.json.before-merge` and deletes it only on success. A failed verification leaves both the new manifest and the old one. The error names the backup, but nothing restores it automatically.
+- The core's `80-help-and-surface.js` still depends on llvm's `remarkPhases` (see tricky).
+
+### What should be done in the future
+
+- Run `TestCompilerEvidence` and the workbook tests with a real ds-js-os checkout (one with `ttmp/2026/11/21/PICOCALC-*`).
+- In phase 2, replace the core's direct calls into query/65 with the domain registry.
+
+### Code review instructions
+
+- Start with `pkg/tracedomain/domain.go`, then `pkg/traceapi/install.go` (`library`, `Install`), then `pkg/llvm/domain.go`.
+- Then read `pkg/tracearchive/files.go`, `merge.go`, and `cmd/trace-repl/capture.go` (`captureDomain`, `staged`).
+- Validate:
+  - `GOWORK=off go test ./... -count=1`
+  - `GOWORK=off ../trace-repl/.bin/golangci-lint run --new-from-rev=1fdd6a0 ./...`
+  - `TRACE_REPL=<new binary> SHOW=1 examples/capture/run-all.sh <capture of sum.c> | sha256sum`. It should print `fb083327…` for a capture made like `$S/capture-sum`.
+
+### Technical details
+
+- Manifest addition: `"files": {"<key>": {"path": "<variant>/<file>.gz", "sha256": "<of the uncompressed bytes>", "rawBytes": N}}` in a variant. Captures without it are unchanged on disk.
+- `FileRef` JSON: `{"variant", "file", "fileSHA", "entry"}`. `entry` is defined by the domain: a log line, or a Turbolizer phase index.
+- `Stats()` gained `fileLoads` and `fileBytes`; `inflatedBytes` still counts streams only, so existing assertions hold.

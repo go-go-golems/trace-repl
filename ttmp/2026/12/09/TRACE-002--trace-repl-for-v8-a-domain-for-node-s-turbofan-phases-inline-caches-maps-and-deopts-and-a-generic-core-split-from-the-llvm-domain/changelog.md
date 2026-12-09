@@ -24,3 +24,13 @@ Second revision of the guide after review: the snapshot seam (a stage's state is
 
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/ttmp/2026/12/09/TRACE-002--trace-repl-for-v8-a-domain-for-node-s-turbofan-phases-inline-caches-maps-and-deopts-and-a-generic-core-split-from-the-llvm-domain/design-doc/01-a-v8-domain-for-trace-repl-analysis-design-and-implementation-guide.md — The revised guide
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/ttmp/2026/12/09/TRACE-002--trace-repl-for-v8-a-domain-for-node-s-turbofan-phases-inline-caches-maps-and-deopts-and-a-generic-core-split-from-the-llvm-domain/design-doc/02-one-query-grammar-for-every-domain-the-unified-javascript-api.md — The unified query API
+
+## 2026-12-09
+
+Phase 1 (a71c6a6): tracedomain.Domain/Data; pkg/llvm owns LLVM's bridge methods and query/65; traceapi.Install composes domains; capture files{} verified in Verify and cited by FileRef; Archive.Compiler; tracearchive.Merge and capture --into/--domain. Example outputs byte-identical (fb083327…); summaries stay in tracearchive (diary Step 10).
+
+### Related Files
+
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/llvm/domain.go — The llvm domain
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/tracearchive/files.go — Plain files and FileRef
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/tracedomain/domain.go — The domain boundary
