@@ -840,3 +840,177 @@ The design (doc 01 §8.1) asks for more physical movement than I did. `summary.g
 - Manifest addition: `"files": {"<key>": {"path": "<variant>/<file>.gz", "sha256": "<of the uncompressed bytes>", "rawBytes": N}}` in a variant. Captures without it are unchanged on disk.
 - `FileRef` JSON: `{"variant", "file", "fileSHA", "entry"}`. `entry` is defined by the domain: a log line, or a Turbolizer phase index.
 - `Stats()` gained `fileLoads` and `fileBytes`; `inflatedBytes` still counts streams only, so existing assertions hold.
+
+## Step 11: Phase 2 — the query grammar of design-doc 02, on the LLVM domain
+
+Phase 2 builds the whole surface of design-doc 02 §7.1 in the query library, with LLVM as the first domain to register.
+- **Nouns and domains:** stages, nodes, sites and events, through `core.domain`.
+- **Specs and joins:** spec-aware `where`/`select`, nesting joins, and row comparisons.
+- **Metrics:** `q.nodes`, `q.count` and `q.metric`.
+- **Parameters:** new parameter kinds, `q.choose` and `plan.params()`.
+- **Extension and docs:** fragments with targets and fields, and a doc registry with `q.complete`.
+- **Direct mode:** cursors and session notes.
+- **Diagnostics:** one Proxy factory for every public object.
+
+The legacy names keep their answers. The seven existing example scripts print byte-identical output, and every golden pair of doc 02 §7.1 matches.
+
+Two hazards in the shared JavaScript scope were found the hard way and are now guarded by a test. The query files from the core and every domain are concatenated into one function scope, where a second declaration of a name silently replaces the first.
+
+### Prompt Context
+
+**User prompt (verbatim):** see Step 10.
+
+**Assistant interpretation:** Continue with phase 2 (task zxoy). Validate it at the boundary: legacy equality, golden pairs, a test per diagnostic code, docs and examples. Then commit.
+
+**Inferred user intent:** A sound, composable core that V8 (phase 3) can plug into, proven on the domain that already exists.
+
+**Commit (code):** 4b8e936 — "The query grammar of design-doc 02, on the LLVM domain"
+
+### What I did
+
+- **Core edits to existing files:**
+  - `00`: `Unavailable(status, reason, why)` marker and `isUnavailable`.
+  - `10`:
+    - `Plan._evaluate` turns the marker into a result through `_unavailableResult`.
+    - Rows and counts answer `{status: "unavailable", reason, why, rows: [], count: 0}` / `value: null`.
+  - `20`:
+    - `Rows.where` accepts a spec (checked against the rows' fields when the plan is built).
+    - `Rows.select` takes dotted paths, fragment fields and `select(row => …)`.
+    - `limit` takes an int param.
+    - `_view(r, ctx)` gives noun rows strict views with fragment fields.
+  - `40`:
+    - `computeMetric(metric, snap, ctx)` keys by bound params and skips the cache for lambda metrics.
+    - `metricUnit` takes a node-count metric's unit from its domain.
+    - `measureEvent`/`changeRow` add `track` and `stage` when the timeline was reached through `stages()`.
+  - `60`: `q.param.regex/text/bool`; a default is checked like a binding.
+  - `70`: `Fragment` now has several method targets, run-time `fields` and `doc`. `on("irFunction")` and `fn.with` keep working. `planChildren` follows `_inputs()` and `_right`.
+  - `80`: the new `q` members, `q.help("grammar")`, `q.help(x)`, and `root.q/a/profiles = expose(…)`.
+- **New core files:**
+  - `45-domains-and-nouns.js`:
+    - specs, noun fields and views, `core.domain`, variant→domain (bridge `domains`);
+    - `StageRows`/`StagePick`/`NodeRows`, generic `StageMeasureRows`/`StageChangeRows`, `MetricAtStage`;
+    - `q.nodes`/`q.count`/`q.metric`, `EventRows`, `SiteRows`, `SiteHandle`;
+    - the core members of function, variant and archive handles, with `events(x)` dispatching on track or kind.
+  - `62-joins-compare-choose.js`: `Rows.join` (nests; right side indexed once per run; `runLocalKey` check), `RowComparePlan`, `ChoosePlan`, `plan.params()`.
+  - `72-fragments-docs-diagnostics.js`:
+    - `q.use`/`handle.use` with `fragmentShadowsCore`/`fragmentCollision`, and fragment fields;
+    - `doc()` everywhere with checked fields, computed docs and resolved highlights, and docs on results;
+    - the registry (`CORE_DOCS`, 70+ entries, each with a runnable example), `q.complete`, `q.docs()`;
+    - the Proxy factory (`expose`/`unwrap`) with `unknownMethod`, `notInDomain` and `needStage`.
+  - `76-cursors-and-notes.js`: `RowCursor`/`StageCursor` (`seek`, `nodes`, `node`, `text`, `diff`), `q.session.note`/`notes`, notes as events of kind `note`.
+- **The llvm domain (`pkg/llvm/query/74-llvm-domain.js`):**
+  - Stages are the events of `fn.timeline(track)` joined to the host's `PassStep` by ordinal.
+  - Snapshots are `irSnapshot`/`machineSnapshot`; nodes are instructions, with lazy `inputs`.
+  - `measure` delegates to the legacy `MeasureRows`.
+  - Sites are the initial module's `!dbg` locations.
+  - Events are remarks, with a `FileRef` into the remarks file (new llvm bridge `remarkSpec`).
+  - `LEGACY_DOCS` documents today's names as `llvm.v1`.
+- **Go:** `traceapi.Install` gained the bridge `domains`, and `llvm.Data` gained `remarkSpec`.
+- **Tests (`pkg/traceapi/grammar_test.go`):**
+  - golden pairs, doc 02 examples, sites/remarks/notes, cursors, params, diagnostics, fragments/docs;
+  - every registry example runs;
+  - `TestQueryFilesHaveUniqueNames`.
+  - `proxycost_test.go` holds the opt-in measurement.
+- **Fixture and docs:**
+  - `pkg/tracearchive/testdata/capture-sum-g`: sum.c, x86_64, `--debug-lines --cflags "-ffile-prefix-map=$PWD=."`, 68 KB.
+  - `examples/capture/08-the-query-grammar.js`.
+  - Help pages: a grammar section and error codes in `03-…js-api.md`, example 08 in `05-…capture.md`. README counts updated.
+
+### Why
+
+- **The query files' numbers follow class dependencies.** Doc 02 §7.1 named `12-…`, `22-…`, `72-…` and `76-…`. A file with `class X extends Rows` must come after `20`, where `Rows` is declared: classes are not hoisted, and the files share one scope. So the new files are `45`, `62`, `72` and `76`. The llvm registration is `74`, after `72`'s `LEGACY_DOCS` constant.
+- **LLVM keeps its own `measure`.** Stages are the timeline's events, and `measure` hands them to the legacy `MeasureRows`/`ChangeRows`. The golden pair therefore holds by construction, and LLVM keeps its stream-ordinal gap semantics (`skippedOrdinals`). Domains without such semantics (V8) get the generic `StageMeasureRows`/`StageChangeRows`, which judge adjacency by position in the track. The status logic (first/unknown/gap/known) is therefore written twice, once per path.
+- **Today's names stay methods of the LLVM classes.** They are registered as `llvm.v1` for docs, completion and `notInDomain`, rather than moved into fragment members. Moving them would change no answer and risk many. The grammar's core members are installed on any handle class with `installFunctionCore`/`installVariantCore`, which is how V8's own classes will get them.
+- **Rows compare to arrays.** `q.compare` of rows gives `left`/`right` arrays, not single rows, because a pass name repeats (InstCombinePass). Arrays keep "nothing dropped, nothing multiplied", as joins do. Doc 02 §4.4's example shows single objects and needs this correction.
+- **Plans also go through the Proxy factory.** Measured below: the factory costs about 4 µs per call while a plan is built, and nothing per row. Rows reach lambdas as views either way.
+- **An LLVM node's `site` is `null`.** A print after a pass has `!dbg !N` references, but the metadata numbering belongs to the module printed at that moment, not to the initial module. Resolving them would be guessing. Sites come from the initial module, and remark sites share their keys. This answers doc 02 §8's question: an LLVM site is the innermost location, with `inlinedAt` holding the outer one's key.
+
+### What worked
+
+- **Golden pairs on `capture-sum`:**
+  - `timeline().measure(q.ir…opcode("alloca").count()).changes()` and `stages().measure(q.count(q.nodes({op: "alloca"}))).changes()` give 118 = 118 rows, with every legacy field equal.
+  - `fn.passes()` equals `stages().where(s => s.changed || s.first)`.
+  - `fn.remarks({kind: "missed"})` equals `events("remark").where({type: "missed"})`.
+  - `a.comparePasses` and `q.compare(…).matchOn("name")` give the same set: TailCallElimPass, LoopVectorizePass and LoopLoadEliminationPass, all `left`.
+- **Doc 02 examples:**
+  - §3.2: `sroa.before.nodes({op: "alloca"}).count()` = 4, and after SROA, 0.
+  - §3.3: one known change, `{stage: "SROAPass", ordinal: 6, before: 4, after: 0, delta: -4}`.
+  - §3.4: the first missed remark on wasm32 is `loop-vectorize`.
+- **Debug fixture:**
+  - `sum_squares` has 17 sites; the first is `4fca0bba8166:4:3`.
+  - The site join finds the inliner's remark at `sum.c:6:10`.
+  - Notes come back through `fn.events("note")`, `q.session.notes(spec)` and `site.events("note")`. `Verify` still passes after notes, and the archive's byte counters are unchanged.
+- **Examples:** the seven existing scripts are byte-identical to the baseline (diff of everything but script 08 is empty), and 08 runs.
+- **Suite and lint:** `GOWORK=off go test ./... -count=1` passes all 12 packages. `golangci-lint --new-from-rev=b828b6d`: 0 issues. `make glazed-lint`: clean.
+
+### What didn't work
+
+- **Example 06's unit changed after the first run.** The run-all diff showed `"unit":{"unit":"executed [metric …] (unit not described by this adapter)",…}` instead of `"static instruction sites"`. Cause: I declared `function unitOf(metric, domainName)` in `40`, and `50` already declares `function unitOf(metric)` for profile totals. In the shared scope the later declaration wins, so every measurement row used the profile version. Fix: renamed mine to `metricUnit`. The same scan found a second collision: `matchValue` (my spec matcher in `45`, and compare match keys in `60`), now `specMatch`. `TestQueryFilesHaveUniqueNames` now fails on any repeated top-level name.
+- **`.nodes().first()` threw** `Not a function: [plan ….last()]`. Cause: `NodeRows` stored its stage pick as `this._pick`, shadowing the method `Rows._pick(mode)` that `first()` calls. Renamed to `_stagePick`.
+- **`a.use(f).count()` threw** `TypeError: Object has no member 'count'`. The archive is one object, so its copies were neither exposed nor recognized as archives. Copies are now marked `_archiveCopy` and handled by `isArchive`.
+- **The first debug fixture held this machine's home path:** `DIFile directory: "/home/…/testdata"` in the modules and assembly. Re-captured with `--cflags "-ffile-prefix-map=$PWD=."`, and the manifest's copy of that flag was replaced with `<testdata>`. The manifest is not under any digest.
+- **A test expectation was wrong:** I expected the last stage's memory nodes to be `load, load, store`. They are `load, load, load`: `sum_squares` stores nothing after SROA.
+- **The proxy benchmark's first run failed** with `SyntaxError: Identifier 's' has already been declared`: two loops in one VM. Fixed with a block.
+
+### What I learned
+
+- **Measurements of the factory** (`TRACE_PROXY_COST=1 go test -run TestProxyCost -v ./pkg/traceapi`, i7-1165G7):
+
+  | operation | time |
+  | --- | --- |
+  | 10,000-row `where(lambda)` | 106–112 ms |
+  | 10,000-row `where(spec)` | 84–102 ms |
+  | `Array.filter` over the same plain records | 7–10 ms |
+  | 100,000 plain method calls | 50 ms |
+  | 100,000 calls through a factory-like trap | 476 ms |
+  | 10,000 `x86.tracks()` | 258–363 ms |
+  | 10,000 `stages("middle").where({changed: true})` built | 2.8–3.0 s (~295 µs each) |
+
+  The factory's share of that last figure is about 13 µs. Most of the rest is `stages()` resolving the track, building the timeline selection, and `nounInfo`/`rowFieldFns` in `checkSpec`. Row filtering is about 10 µs a row in goja, through either path.
+- **The first measure was slow because of node records.** On a cold session, `stages().measure(q.count(…))` took 1.27 s. With prints already parsed, the legacy measure took 28 ms warm and the grammar 436 ms, because building node records parsed every instruction's operands. With `inputs` as a lazy, cached property, the grammar's first measure is 88 ms.
+
+### What was tricky to build
+
+- **Identity across the Proxy factory.** Methods run on the raw object (`fn.apply(t, args)`) with their arguments unwrapped. Plain objects and arrays are unwrapped to depth 4, and returned unchanged when nothing inside them was a proxy. Results are never wrapped, so `q.run(result) === result` still holds, and memo, `ctx.aux` and WeakMap keys always see raw objects. Getters (`pick.before`) are read on the target, and their plans exposed.
+- **`StageRows` is a source plus a filter.** `src.list(ctx)` is memoized per run in `ctx.aux`, so `before` and the cursor can find a stage's position in the whole track by its `track|compile|ordinal` key, even after a `where`.
+- **`q.compare` takes two shapes.** It returns a `RowComparePlan` (itself rows) when both arguments are rows, and today's `ComparePlan` otherwise. `matchOn` therefore means field paths in one and `MATCH_KEYS` in the other.
+
+### What warrants a second pair of eyes
+
+- **The probe list.** `EXPOSE_TRAP` returns `undefined` for `then`, `toJSON`, `inspect`, `asymmetricMatch`, `$$typeof`, `nodeType` and `length`, and throws for any other unknown member. A tool that probes other names (a REPL inspector, a test framework) will get `unknownMethod`. The tracerepl host only calls `JSON.stringify`, which is fine.
+- **The rename from `unitOf` to `metricUnit`.** This was found because the examples' output is pinned. Other silent collisions could still exist with names declared differently: with deeper indentation, as `var`, or as assignments. The uniqueness test only sees two-space-indented `function`/`class`/`const`/`let`.
+- **`Plan.prototype.doc` and results' `doc`.** Results get a non-enumerable `doc` function. A caller that `Object.assign`s a result loses it, which is acceptable, but nothing tests it.
+- **`checkedParam` now checks defaults.** It refuses an out-of-range default that was silently accepted before. No existing caller did that, but saved scripts might.
+
+### What should be done in the future
+
+- Exercise `notInDomain` and `runLocalKey` with a second domain (phase 3 tests).
+- Correct doc 02 §4.4: row comparisons nest arrays.
+- Record the file renumbering (45/62/72/74/76) in doc 02 §7.1.
+- Consider caching `phasesOf`/`nounInfo` if plan building ever shows up in profiles.
+
+### Code review instructions
+
+- Read in this order:
+  1. `pkg/traceapi/query/45-domains-and-nouns.js`, from `registerDomain` to `StageRows`/`StagePick`/`NodeRows`;
+  2. `pkg/llvm/query/74-llvm-domain.js`;
+  3. `62-joins-compare-choose.js`;
+  4. `72-fragments-docs-diagnostics.js` (`EXPOSE_TRAP`, `memberError`, `resolveDoc`);
+  5. `76-cursors-and-notes.js`;
+  6. `pkg/traceapi/grammar_test.go`.
+- Validate:
+  - `GOWORK=off go test ./... -count=1`.
+  - `TRACE_REPL=<bin> SHOW=1 examples/capture/run-all.sh <capture-sum>`: compare everything but script 08 with a pre-change run.
+  - `TRACE_PROXY_COST=1 GOWORK=off go test -run TestProxyCost -v ./pkg/traceapi`.
+
+### Technical details
+
+- **Domain spec:**
+  ```text
+  core.domain({ name, tracks, kinds, nodeUnit, fields: {stage, node, site, event: {kind}}, runLocal, docs: {function, variant},
+    fragments, variant(name), describeVariant?(v), tracksOf(variant), normalizeTrack?(variant, track),
+    stages(handle, track, options), snapshot(stage, level, source), nodesOf?(snapshot), text?(stage, source, options),
+    measure?(stages, metric), events(variant, fn, kind), sites(variant, fn) })
+  ```
+- **Snapshot contract** (for domains without their own `measure`): `{status, reason?, why?, coverage?, domain, key, nodes | (nodesOf), stage?, text?}`. `key` is the cache identity: snapshots go through `cacheSnapshot`.
+- **LLVM site key:** `<sha256(input)[:12]>:<line>:<column>`, with the input matched by base name against the manifest's `inputs`.

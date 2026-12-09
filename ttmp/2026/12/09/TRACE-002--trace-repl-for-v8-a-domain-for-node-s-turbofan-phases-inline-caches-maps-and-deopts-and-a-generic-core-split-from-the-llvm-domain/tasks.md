@@ -8,7 +8,7 @@
 - [x] Upload the guide to reMarkable <!-- t:vd6m -->
 - [x] Revise the guide (snapshot seam, file refs, tracks, variants as runs, canonical keys) and write design-doc 02, the unified query API <!-- t:bmi7 -->
 - [x] Phase 1: split the generic core from the LLVM domain with no behaviour change (a71c6a6; summaries stay in tracearchive, see diary Step 10) <!-- t:fosf -->
-- [ ] Phase 2: the core query surface of design-doc 02, on LLVM, with golden pairs against the legacy names (not started) <!-- t:zxoy -->
+- [x] Phase 2: the core query surface of design-doc 02, on LLVM, with golden pairs against the legacy names (4b8e936; diary Step 11) <!-- t:zxoy -->
 - [ ] Phase 3: the v8 domain on node 22.23.5 (not started) <!-- t:jdlf -->
 - [ ] Phase 4: the ctk domain and joins with compiler-toolkit (not started) <!-- t:1ghd -->
 - [ ] Phase 5: d8 from source, only if phase 3 shows gaps (not started) <!-- t:ha7c -->

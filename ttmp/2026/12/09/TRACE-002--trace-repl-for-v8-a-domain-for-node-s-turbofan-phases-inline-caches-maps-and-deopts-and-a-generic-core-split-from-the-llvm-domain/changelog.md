@@ -34,3 +34,13 @@ Phase 1 (a71c6a6): tracedomain.Domain/Data; pkg/llvm owns LLVM's bridge methods 
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/llvm/domain.go — The llvm domain
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/tracearchive/files.go — Plain files and FileRef
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/tracedomain/domain.go — The domain boundary
+
+## 2026-12-09
+
+Phase 2 (4b8e936): the query grammar of design-doc 02 on the LLVM domain — nouns via core.domain, specs, nesting joins, row compare, q.nodes/q.count/q.metric, params and q.choose, fragments with fields, docs registry and q.complete, cursors and notes, one Proxy factory for diagnostics. Golden pairs hold; the seven existing examples are byte-identical; example 08 and the capture-sum-g fixture added (diary Step 11).
+
+### Related Files
+
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/llvm/query/74-llvm-domain.js — The llvm domain's registration
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/traceapi/grammar_test.go — Golden pairs, diagnostics and registry tests
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/traceapi/query/45-domains-and-nouns.js — Domains and the four nouns
