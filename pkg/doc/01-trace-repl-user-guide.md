@@ -1,12 +1,13 @@
 ---
 Title: "Trace REPL User Guide"
 Slug: "trace-repl-user-guide"
-Short: "Start a trace service, build an investigation in a persistent JavaScript session, and tell measured answers from missing ones."
+Short: "What trace-repl records of a compiler's run, how a persistent JavaScript session asks questions of it in one grammar for every compiler, and how to tell a measured answer from a missing one."
 Topics:
 - trace-repl
 - compiler-evidence
 - javascript
 Commands:
+- capture
 - serve
 - open
 - eval
@@ -21,403 +22,696 @@ Flags:
 - code
 - job
 - arg
+- into
 IsTopLevel: true
 IsTemplate: false
 ShowPerDefault: true
 SectionType: Tutorial
 ---
 
-`trace-repl` is a local service for answering questions about compiler output with evidence. It loads a captured archive of LLVM pass dumps once and verifies every stream against its manifest. It then gives each researcher a persistent JavaScript session over that archive. The same session can load the PicoCalc Typed compiler at any git revision, run its RV32 output on a native interpreter, read repository files, and compare board measurements with shared statistics.
+`trace-repl` answers questions about what a compiler did to a program, and it answers them with evidence. It has two halves. `trace-repl capture` runs a compiler once with every trace the compiler can print turned on and stores what it printed, with a digest for every byte. `trace-repl serve` loads such a capture, verifies it, and gives each user a persistent JavaScript session in which one query grammar asks questions of it: what each pass or phase did to a function, which source instruction an operation came from, why code was thrown away, and how two runs differ.
 
-This guide explains how those pieces fit together and why the API has the shape it has. By the end you should be able to start a service, build an investigation one cell at a time, run long work as a job, keep results with their provenance, and recognise when the evidence cannot answer a question.
+Three compilers are read today, each by a **domain**: `llvm` reads clang, opt and llc; `v8` reads V8, the JavaScript engine of node; and `ctk` reads compiler-toolkit's `apps/js`, a JavaScript compiler that starts from V8's bytecode. This guide covers what the domains share: captures, sessions, the grammar, and the rules that keep an answer honest. Two companion guides cover each domain's evidence in its own terms:
 
-One running example threads through the chapters: the `row` function of the ray tracer's checked variant, followed through LLVM's middle end. Every output quoted below comes from a real session against the `PICOCALC-ROW-IR` capture. The companion pages hold the material this guide does not repeat:
+- `trace-repl help trace-repl-llvm-guide`: opt's and llc's passes, IR metrics, remarks, and the PicoCalc workbench.
+- `trace-repl help trace-repl-v8-guide`: V8's bytecode, feedback, TurboFan's phases, inline caches and deopts, and the join with compiler-toolkit.
 
-- `trace-repl help trace-repl-query-examples` runs 25 complete example scripts and shows their outputs.
-- `trace-repl help trace-repl-js-api` is the JavaScript API reference.
-- `trace-repl help trace-repl-cli-and-http` covers the commands, flags, limits and HTTP routes.
+## How to read this guide
 
-## 1. Why a persistent session
+The guide is built on cells you can send to a session yourself. Each code block that begins with a `// capture:` line is a cell, and the line names the capture it runs against. All three are in the repository:
 
-A compiler question rarely ends with its first query. You might first ask how many loads `row` performs through its first argument after some pass. Then you ask which pass removed them. Then whether the emulator agrees that the program now executes fewer instructions, and whether the board agrees with the emulator. Each step uses names that the previous step defined. A one-shot script would inflate 31 MB of pass dumps for every question and rebuild every intermediate handle. A notebook of copied numbers would lose track of where each number came from.
+| Name | Capture | What it holds |
+| --- | --- | --- |
+| `sum` | `pkg/tracearchive/testdata/capture-sum` | `examples/capture/sum.c` compiled by clang 18 at `-O2` for x86-64 and wasm32, printing `sum_squares` after every pass. It is what `trace-repl capture sum.c -f sum_squares -t x86_64 -t wasm32 -o DIR` makes. |
+| `v8` | `pkg/v8/testdata/capture-v8` | Two JavaScript programs run under node 22.23.5: `mandel` (a Mandelbrot kernel) and `probe` (a small program that deoptimizes). Its `README.md` gives the two commands that made it. |
+| `v8+ctk` | `capture-v8` with `pkg/ctk/testdata/capture-ctk` added | The same `mandel` program also compiled by compiler-toolkit's `apps/js`, as `capture --domain ctk --into` adds it to a capture. |
 
-The trace REPL addresses both problems with one decision. The evidence lives in a long-running service, and the investigation lives in a *session* that keeps its JavaScript bindings between requests. You define `row` once, `middle` once and `loads` once, and every later cell refers to them. The service inflates and verifies the capture before it starts listening. A damaged capture therefore fails at startup, not after you have cited one of its numbers, and no query pays for decompression.
+The cells of one capture run in the order they appear, in one session, so a later cell uses the names an earlier cell declared. A JSON block after a cell is the cell's value as the service returns it. `pkg/doc`'s tests run every cell against these captures and compare each value with the JSON shown, so the outputs on this page are what the code answers, not what it once answered.
 
-The second half of the design is that answers are not bare numbers. Each query result carries:
+## 1. What a question about a compiler needs
 
-- its *unit*: `static instruction sites`, `executed guest instructions` or `P4 microseconds`;
-- its *status*: `available`, `absent`, `unavailable` or `unsupported`;
-- a *reference* to the exact bytes it was computed from.
+A question about compiler output rarely ends with its first query. You ask which pass removed the loads of a loop, then what the function looked like just before that pass, then whether another target's pipeline did the same, then whether the other compiler you are building does it at all. Each step uses names the previous step defined, and each answer is only as good as the bytes it was computed from.
 
-Those fields make it hard to compare a static count with a dynamic one by accident, and impossible to report a missing measurement as zero.
+Two habits fail here. A one-shot script re-reads and re-parses tens of megabytes of compiler output for every question and rebuilds every intermediate handle. A notebook of copied numbers loses track of where each number came from: which run, which pass, which line of which dump. trace-repl's design follows from refusing both.
+
+The evidence lives in a long-running service, which reads and verifies a capture once, before it accepts any request. The investigation lives in a **session**, a JavaScript VM whose bindings persist between requests: you define a function handle once and every later cell uses it. And an answer is not a bare number. Every result carries its **unit** (`static instruction sites`, `graph nodes`, `events`), its **status** (`available`, `absent`, `unavailable`, `unsupported`), the expression that produced it (`of`), and a **reference** to the exact bytes it came from. Those fields make it hard to compare a static count with a dynamic one by accident, and impossible to report a measurement the capture does not contain as zero.
 
 ## 2. The pieces
 
-The service is one process bound to a loopback address. The `trace-repl` subcommands other than `serve` are thin HTTP clients. Each session is an isolated JavaScript VM (goja) with its own bindings. All sessions share the verified inputs.
+The service is one process bound to a loopback address. Every `trace-repl` subcommand other than `capture`, `serve` and the offline LLVM queries is a thin HTTP client of it. Each session is an isolated goja VM with its own bindings; all sessions share the verified capture.
 
 ```text
- shell                            trace-repl serve  (one process, 127.0.0.1 only)
- -----                            ------------------------------------------------
- trace-repl open    --HTTP-->     POST /sessions
- trace-repl eval    --HTTP-->     POST /sessions/ID/eval  -->  +-----------------------+
- trace-repl job     --HTTP-->     /sessions/ID/jobs/JOB        | session: one goja VM  |
- trace-repl results --HTTP-->     GET  /results                |   your bindings       |
- trace-repl info    --HTTP-->     GET  /info                   |   q a profiles ...    |
-                                                               +-----------+-----------+
-                                  verified before listening:               | reads
-                                    archive          (--archive)    <------+
-                                    device study     (--device-study)      |
-                                    SIMD study       (--simd-study)        |
-                                    repository       (--repo)              |
-                                    mounted files    (--mount NAME=PATH)   |
-                                  results directory  (--results)    <------+ writes
+ compiler run                capture directory                    trace-repl serve (127.0.0.1 only)
+ ------------                -----------------                    ---------------------------------
+ clang/opt/llc  --capture--> manifest.json (digests)  --verify--> +-------------------------------+
+ node (V8)      --capture--> <variant>/streams, files   once      | session: one goja VM          |
+ apps/js        --capture--> (--into adds a variant)              |   your bindings               |
+                                                                  |   q  a  repo  results  stats  |
+ trace-repl open | eval | job | close | results | info  --HTTP--> +-------------------------------+
 ```
 
-Every session starts with the same globals. Each one answers `.help()`, and `q.help()` names the archive the service mounted.
+Every session starts with the same globals, and each answers `.help()`:
 
-| Global | What it answers | Requires |
-| --- | --- | --- |
-| `q` | The query engine: plans, IR metrics, comparisons, parameters, help topics | `--archive` |
-| `a` | The pass-dump archive: variants, streams, events, functions | `--archive` |
-| `profiles` | Dynamic emulator totals per compiler arm | `--archive` |
-| `hardware` | Paired ESP32-P4 timings and on-device compile costs | `--device-study` |
-| `simd` | SIMD decisions joined to per-PC execution counts | `--simd-study` |
-| `compiler` | The Typed compiler and its tools at a git revision or the working tree | the repository |
-| `rv32` | The RV32 reference interpreter, run natively in Go | nothing |
-| `repo`, `mounts` | Read-only repository files, and files mounted at startup | the repository, `--mount` |
-| `results` | Named results that outlive the session, saved with provenance | the results directory |
-| `stats` | Medians, quantiles and paired block comparisons | nothing |
-| `args` | The parameters of the current cell or job | `--arg`, `--args-file` |
+| Global | What it is |
+| --- | --- |
+| `q` | The query engine: plans, metrics, comparisons, parameters, fragments, docs, help topics (`q.help()`, `q.help("grammar")`). |
+| `a` | The capture: its variants, and the variant, function, stage, site and event handles the grammar starts from. |
+| `repo`, `mounts` | Read-only files of the repository `serve` was given (`--repo`, default the git work tree containing the current directory) and files mounted with `--mount NAME=PATH`. |
+| `results` | Named results that outlive the session, saved with provenance. |
+| `stats` | Medians, quantiles and paired comparisons. |
+| `args` | The parameters of the current cell or job. |
+| `profiles` | Dynamic totals per compiler arm, which only the PicoCalc captures hold (the LLVM guide). |
 
-A study that was not mounted is still a global, and it says why it is empty. With no `--device-study`, `hardware.help().available` is `false`, and every data call fails with `missingDeviceStudy`. The error also tells you not to substitute emulator counts for device time.
+`serve --picocalc` adds the PicoCalc workbench (`compiler`, `rv32`, `hardware`, `simd`), which the LLVM guide describes.
 
 ## 3. A first session
 
-From the repository root, build the binary and start a service in a terminal multiplexer, so that the service outlives your shell. The Go module expects the adjacent checkout `../go-go-golems/go-go-goja`. `go run ./tools/trace-repl` works everywhere this guide writes `trace-repl`, but every invocation then pays for a compile.
+Install the binary, then start a service on the `sum` capture in a terminal multiplexer, so that the service outlives your shell:
 
 ```sh
-go build -o ~/bin/trace-repl ./tools/trace-repl
-tmux new-session -d -s trace-repl \
-  'trace-repl serve --archive ttmp/2026/11/21/PICOCALC-ROW-IR--trace-the-ray-row-through-gcc-and-llvm-optimization-passes'
+go install github.com/go-go-golems/trace-repl/cmd/trace-repl@latest
+tmux new-session -d -s trace-repl 'trace-repl serve --archive pkg/tracearchive/testdata/capture-sum'
 tmux capture-pane -pt trace-repl -S -5     # the last line reads "trace REPL ready" with the address
 trace-repl info | head -20                 # what this service mounted
 ```
 
-The default address is `127.0.0.1:3791`. Several services often run side by side; give each its own `--addr 127.0.0.1:PORT`, and pass the same flag to every client command. `trace-repl info --addr ...` tells them apart.
+The default address is `127.0.0.1:3791`. Several services often run side by side, one per capture; give each its own `--addr 127.0.0.1:PORT` and pass the same flag to every client command.
 
-`open` allocates a session and prints its ID. `eval` sends one cell to that session:
+`open` allocates a session and prints its ID; `eval` sends one cell to it:
 
 ```sh
 sid=$(trace-repl open)
-trace-repl eval --session "$sid" --code 'const row = a.variant("checked").function("row")'
-trace-repl eval --session "$sid" --code 'const middle = row.timeline("middle")'
-trace-repl eval --session "$sid" --code 'q.run(middle.count()).value'
+trace-repl eval --session "$sid" --code 'const fn = a.variant("x86_64-o2").function("sum_squares")'
+trace-repl eval --session "$sid" --code 'q.run(fn.stages("middle").count()).value'
 ```
 
 ```json
 {"ok":true,"value":null,"kind":"undefined"}
-{"ok":true,"value":null,"kind":"undefined"}
-{"ok":true,"value":144}
+{"ok":true,"value":118}
 ```
 
-The first two cells declare bindings and return nothing. The third uses both bindings. It counts 144 events in `row`'s middle-end timeline: the pass prints of the checked variant's 195 middle-end events that can contain `row`. For anything longer than one line, put the cell in a file and send it on stdin. When you are done, release the session:
+The first cell declares a binding and returns nothing; the second uses it and counts the 118 prints opt made of `sum_squares`, one after each pass that ran on it. The cells below show only `value`. For anything longer than one line, put the cell in a file and send it on stdin, and release the session when you are done:
 
 ```sh
-trace-repl eval --session "$sid" < tools/trace-repl/examples/05-static-metric.js
+trace-repl eval --session "$sid" < examples/capture/02-what-each-pass-did.js
 trace-repl close --session "$sid"
 ```
 
 ## 4. Cells and what comes back
 
-A *cell* is a JavaScript program in script syntax. The service evaluates it in the session's VM and returns the value of its last expression as JSON. That is all the protocol does, and the rest of the API is ordinary JavaScript. The rules that matter in practice all follow from the bindings persisting:
+A **cell** is a JavaScript program in script syntax. The service evaluates it in the session's VM and returns the value of its last expression, serialized with `JSON.stringify`. That is all the protocol does; the rest of the API is ordinary JavaScript. The rules that matter in practice follow from the bindings persisting:
 
-- **Top-level declarations last for the whole session.** Declaring `const row` a second time is a `SyntaxError` with a hint. Declare names you intend to reassign with `let`. If a cell fails before a top-level `let`, `const` or `class` it declares has been initialized (in `throw ...; const late = 1`, for example), that name stays unusable for the rest of the session. The error names it, and choosing a new name or opening a new session recovers. Names the failing cell had already initialized remain usable.
-- **Wrap reusable scripts in a function.** Every file under `tools/trace-repl/examples/` is one expression, `(() => { ... })()`. Its locals vanish when it returns, so you can send it again and again to the same session.
-- **End with `undefined` to keep a large value without shipping it.** `const big = ...; undefined` stores the binding, and a later `big.length` reads from it. A result larger than 512 KiB is refused.
-- **Errors do not end the session.** A failing cell returns `{"ok":false,"error":"..."}`, and `eval` exits with status 1. The next cell runs normally.
-- **Console output travels with the result.** `console.log("rows", 3); [1, 2, 3].length` returns `{"ok":true,"value":3,"console":[{"kind":"log","message":"rows 3"}]}`.
-- **The API is synchronous.** A standalone `await expr` cell works for an already settled promise. `const r = await q.run(plan)` inside a larger cell is a syntax error; write `const r = q.run(plan)`.
+- **Top-level declarations last for the whole session.** Declaring `const fn` a second time is a `SyntaxError`. Declare names you intend to reassign with `let`. If a cell fails before a top-level `let`, `const` or `class` it declares has been initialized, that name stays unusable for the rest of the session; the error names it, and a new name or a new session recovers.
+- **Wrap reusable scripts in a function.** Every file under `examples/` is one expression, `(() => { ... })()`, whose locals vanish when it returns, so it can be sent again and again to the same session.
+- **End with `undefined` to keep a large value without sending it.** `const big = ...; undefined` stores the binding, and a later cell reads from it. A result larger than 512 KiB is refused.
+- **Errors do not end the session.** A failing cell returns `{"ok":false,"error":"..."}`, `eval` exits with status 1, and the next cell runs normally.
+- **Console output travels with the result.** `console.log("rows", 3); 3` returns `{"ok":true,"value":3,"console":[{"kind":"log","message":"rows 3"}]}`.
+- **The API is synchronous.** Write `const r = q.run(plan)`, not `await`.
 
-A cell must finish within 15 seconds, including any wait for the session. Work that needs longer runs as a job (chapter 12).
+A cell must finish within 15 seconds. Work that needs longer runs as a job (chapter 15).
 
-## 5. The evidence: variants, streams and events
+## 5. Captures, variants and domains
 
-The archive is the output of LLVM's `-print-after-all`, which prints the IR after every pass. The `PICOCALC-ROW-IR` capture recorded it for three *variants* of the ray tracer's row code, each in two *phases*:
+A **capture** is a directory with a `manifest.json` and one subdirectory per **variant**. A variant is one run of one compiler on one input: clang's `-O2` pipeline for x86-64, node running `mandel-900.js` with a given set of V8 flags, or `apps/js` compiling that same file. The manifest records, per variant, its **domain** (the `compiler` field), its inputs with their SHA-256, the tool versions, every command with its wall time and peak memory, and every file with its SHA-256 and length.
 
-- `checked` keeps the bounds checks, and `unchecked` drops them. `firmware` is the whole firmware build, which is why its streams are an order of magnitude longer.
-- `middle` is the `opt` middle end. `backend` is `llc`, whose prints become machine-function dumps after instruction selection.
+A variant's evidence comes in two forms. A **stream** is a long text output indexed at its entries, such as opt's dump with one entry per `IR Dump After` header, or node's stdout with one entry per bytecode listing. A **file** is anything else the domain reads whole, such as one Turbolizer JSON file per TurboFan compile, V8's log, or `apps/js`'s `stages.json`. `serve` inflates every stream and file before it listens and checks each against the manifest's digest, so a damaged capture fails at startup, never after you have cited one of its numbers.
 
-Each (variant, phase) pair is one *stream*, and each `IR Dump After ...` header in it is one *event*:
+`capture` chooses the domain by the input's extension and makes a new capture, or adds a variant to an existing one with `--into`:
 
-| Variant | middle events | backend events |
-| --- | ---: | ---: |
-| checked | 195 | 116 |
-| unchecked | 195 | 116 |
-| firmware | 2,061 | 1,450 |
+```sh
+trace-repl capture sum.c -f sum_squares -t x86_64 -t wasm32 -o /tmp/sum                # llvm: two variants
+trace-repl capture mandel.js --variant mandel --keep program -o /tmp/mandel            # v8
+trace-repl capture mandel.js --domain ctk --ctk-js ~/code/compiler-toolkit/apps/js \
+  --variant mandel.ctk --into /tmp/mandel                                              # ctk, beside v8
+```
 
-`q.run(a.events().count())` returns all 4,133 events, with a per-stream breakdown.
+A variant added with `--into` is captured beside the capture, moved in, and the whole capture is verified again. One capture can therefore hold several domains, which is what lets one query join them (chapter 11). `a.variants()` lists what a capture holds:
 
-An event's *ordinal* is its position in its original stream, counted from 0. Filtering never renumbers. `middle.at(74)` is the event at ordinal 74 of checked/middle whether you reached it through `row`'s timeline, through `run.events("middle")`, or after a `where`. This is what makes ordinals safe to cite. An ordinal that belongs to another function is refused with `[notInSelection]`, so it is never quietly mapped to the nearest event.
+```js
+// capture: sum
+a.variants().map(v => ({ variant: v.variant, domain: v.domain, phases: v.phases.map(p => p.phase + ": " + p.events + " prints") }))
+```
 
-Every event carries a `ref`: the stream's SHA-256 and the byte range of the print in the inflated stream. The first `LoopVectorizePass` in checked/middle, for example, is ordinal 166, bytes 806,352 to 814,146 of stream `bbd3b983...`. The `ref` is the citation, and it points at bytes the service verified at startup.
+```json
+[
+  {"variant": "wasm32-o2", "domain": "llvm", "phases": ["backend: 92 prints", "middle: 118 prints"]},
+  {"variant": "x86_64-o2", "domain": "llvm", "phases": ["backend: 119 prints", "middle: 118 prints"]}
+]
+```
 
-An event's `scope` says what its print covers: `function`, `module`, `cgscc`, `loop`, `machineFunction`, or `unresolved` for an `llc` header that only the print can resolve. Loops need care. A loop pass prints only the loop, and its header names only the loop's header block (`on for.body29`), not the function that owns it. The service does not guess an owner. `scope.function` stays `null`, every function's timeline keeps the event, and whole-function metrics on that print come back `unavailable` with reason `loopFragment`. `scope.ownerHint` offers the nearest earlier single-function event, and it is labelled as a tentative hint.
+```js
+// capture: v8+ctk
+a.variants().map(v => v.variant + " (" + v.domain + ")")
+```
 
-A *function timeline*, such as `row.timeline("middle")`, is the subset of one stream whose prints can contain that function. That means its own function and CGSCC events, module prints, and loop events whose owner is that function or is unknown. That is how 195 events become `row`'s 144.
+```json
+["mandel (v8)", "mandel.ctk (ctk)", "probe (v8)"]
+```
+
+`trace-repl help trace-repl-capture` describes the directory layout and every option of the LLVM capture; the domain guides describe the others.
 
 ## 6. Plans: describing a question before answering it
 
-Most calls in the archive API do not compute anything. `a.variant("checked").events("middle").count()` returns a *plan*: a description of a question. `q.run(plan)`, or `plan.run()`, evaluates it.
-
-Why not compute at once? A plan knows its own definition, so several things become possible:
-
-- The result can say what it is. Every result has an `of` field holding the expression that produced it.
-- A plan can take parameters and be evaluated again with other bindings (`q.param`, chapter 10), reusing the metric values it already computed.
-- `q.explain(plan)` can list a plan's nodes and the inputs they share before anything runs.
-- `q.bundle({...})` can evaluate several plans in one call and keep their outputs apart by name.
-
-Calls that list things return plain values immediately. These include `a.variants()`, `run.functions()`, `profiles.arms()` and every `describe()`. `q.help("plans")` lists which calls are which.
-
-The most common mistake is to read a result field from a plan. The service refuses it rather than returning `undefined`:
-
-```json
-{"ok":false,"error":"QueryError: [notEvaluated] this is a plan (a.variant(\"checked\").function(\"row\").timeline(\"middle\").count()); .value belongs to its result\n  fix: q.run(plan).value ..."}
-```
-
-The opposite mistake is just as explicit. `q.run(42)` throws `[notAPlan]` with `err.got === "number"` and an `err.fix` naming the call you probably meant. A refused call evaluated nothing: it is never a zero or an empty set. `q.run` passes an already evaluated result or a `describe()` descriptor through unchanged, so code that is not sure whether it holds a plan can still call it.
-
-A count result looks like this:
-
-```json
-{"kind": "count", "value": 4133, "unit": "events", "of": "a.events()", "streams": 6,
- "byStream": [{"variant": "checked", "phase": "backend", "streamSHA": "8139...", "events": 116}, "..."]}
-```
-
-## 7. States, metrics and witnesses
-
-A *state* is the program at one point in a timeline:
-
-- `middle.at(74).after` is the print that event 74 wrote.
-- `middle.at(74).before` is the previous print of the same function, which the result labels with `derivedFrom`.
-- `run.initialModule().state("row")` is the function as the front end produced it.
-
-Evaluating a state reports its coverage and size. After EarlyCSE at ordinal 74, `row` has 126 instructions in 35 blocks and two arguments, `ptr %work` and `i32 %y`.
-
-A *metric* is built from `q.ir.instructions()` by adding filters and ending with `count()` (or `sites()` for the matching lines themselves). `metric.at(state)` binds it to one state:
+Most calls in the grammar do not compute anything. They return a **plan**, a description of a question, and `q.run(plan)` (or `plan.run()`) evaluates it. Start with a function handle and a plan over its stages:
 
 ```js
-const loads = q.ir.instructions().opcode("load").resultType("i32").pointer(row.argument(0)).count()
-q.run(loads.at(middle.at(74).after))
+// capture: sum
+const fn = a.variant("x86_64-o2").function("sum_squares")
 ```
-
-```json
-{"status": "available", "value": 6, "unit": "static instruction sites",
- "witnesses": [{"line": 13, "block": "for.cond.cleanup", "text": "%0 = load i32, ptr %work, align 4"},
-               {"line": 30, "block": "for.body", "text": "%2 = load i32, ptr %work, align 4"}, "..."]}
-```
-
-The witnesses are the lines that were counted, so a reader can check the number by eye. Notice the pointer filter: it takes `row.argument(0)`, not the string `"%work"`. Printed local names are not identities. Passes rename values freely, and the same name can mean different values in two prints. An argument handle is resolved again in every snapshot from that print's `define` line. The service refuses printed `%x` names as pointers, because a count keyed on them would silently change meaning from print to print.
-
-The IR parser recognises labels, `#dbg_*` records and the full LLVM instruction set in opaque-pointer form. A line it does not recognise makes the whole snapshot `unsupported`, and a partial count is never returned. For reading rather than counting, `state.excerpt({contains, context})` searches the print's text and returns hits with line, column and stream offset. `state.text({maxLines})` returns the print itself.
-
-`state.instructions()` starts a selector already bound to one snapshot, and `.uses()` follows def-use edges inside it. In `row` after event 74, the loads through `%work` feed `icmp` instructions as operand 0, such as `icmp ugt i32 %0, 16`: they are the row's bounds checks.
-
-## 8. Timelines and changes: which pass did it?
-
-Binding a metric to every state in a timeline answers "which pass changed this?". `timeline.measure(metric)` produces one row per event. `.changes()` takes differences between consecutive prints:
 
 ```js
-q.run(middle.measure(loads).changes()
-  .where(c => c.status === "known" && c.delta !== 0)
-  .table("ordinal", "pass", "before", "after", "delta"))
+// capture: sum
+const changed = fn.stages("middle").where({ changed: true })
+```
+
+`changed` is the list of opt's prints of `sum_squares` that differ from the print before them. Counting it gives another plan, and the plan says what it is:
+
+```js
+// capture: sum
+changed.count()
 ```
 
 ```json
-{"kind": "rows", "unit": "static instruction sites", "count": 1,
- "rows": [{"ordinal": 74, "pass": "EarlyCSEPass", "before": 11, "after": 6, "delta": -5}]}
+{
+ "plan": "a.variant(\"x86_64-o2\").function(\"sum_squares\").stages(\"middle\").where({ changed: true }).count()",
+ "kind": "count",
+ "note": "not evaluated yet: q.run(plan) or plan.run()"
+}
 ```
 
-Across 144 events, exactly one pass changed the number of i32 loads through the row pointer: EarlyCSE at ordinal 74 merged five redundant loads of the same field. The `status` of each change row decides whether its delta can be attributed to a single pass:
+```js
+// capture: sum
+q.run(changed.count())
+```
+
+```json
+{
+ "kind": "count",
+ "value": 33,
+ "unit": "stages",
+ "of": "a.variant(\"x86_64-o2\").function(\"sum_squares\").stages(\"middle\").where({ changed: true })"
+}
+```
+
+Why not compute at once? A plan knows its own definition, and several things follow from that. The result can say what it is: its `of` field holds the expression that produced it. A plan can take parameters and be evaluated again with other values (chapter 13), reusing what it already computed. `q.explain(plan)` lists a plan's nodes and the inputs they share before anything runs. And `q.run({name: plan, ...})` evaluates several plans in one call and keeps their outputs apart by name.
+
+Calls that list or describe things return plain values at once: `a.variants()`, `fn.tracks()`, every `describe()`. The API reference marks every member as **plan**, **eager**, or **handle** (an object that builds plans, such as a variant or a function).
+
+The most common mistake is to read a result field from a plan. The service refuses rather than returning `undefined`:
+
+```js
+// capture: sum
+try { changed.count().value } catch (e) { e.message }
+```
+
+```json
+"[notEvaluated] this is a plan (a.variant(\"x86_64-o2\").function(\"sum_squares\").stages(\"middle\").where({ changed: true }).count()); .value belongs to its result\n  fix: q.run(plan).value"
+```
+
+The opposite mistake is just as explicit: `q.run(42)` throws `[notAPlan]` with a fix. A refused call evaluated nothing; it is never a zero or an empty set.
+
+## 7. The grammar's nouns
+
+Every domain describes a compiler's work with the same five nouns, and supplies what each means for its compiler:
+
+| Noun | What it is | LLVM | V8 | compiler-toolkit (`ctk`) |
+| --- | --- | --- | --- | --- |
+| **function** | One function of the program, named by `v.function(name)`. | An IR function. | A JavaScript function, named by its bytecode's digest. | The same functions, with the same names. |
+| **stage** | The function after one step of one **track**, in order. | One print after a pass; tracks `middle` (opt) and `backend` (llc). | One TurboFan phase; tracks `turbofan`, `turboshaft`, `codegen`. | One step of one IR; tracks `ign`, `tjs`, `mid`. |
+| **node** | One element of a stage. | An IR instruction. | A graph node or Turboshaft operation. | An op. |
+| **site** | A place in the source a node or event refers to. | A `!dbg` source location. | A bytecode instruction. | The same bytecode instruction. |
+| **event** | A record at a site, of one **kind**. | `remark`. | `tier`, `compile`, `ic`, `map`, `feedback`, `deopt`. | `refused`. |
+
+Every function also has events of kind `note`: what you record in the session (chapter 13). `fn.tracks()` lists a function's tracks and event kinds:
+
+```js
+// capture: sum
+fn.tracks()
+```
+
+```json
+{"stages": ["backend", "middle"], "events": ["remark", "note"]}
+```
+
+```js
+// capture: v8+ctk
+["mandel", "mandel.ctk"].map(v => ({ variant: v, tracks: a.variant(v).function("point").tracks() }))
+```
+
+```json
+[
+  {"variant": "mandel", "tracks": {"stages": ["turbofan", "turboshaft", "codegen"], "events": ["tier", "compile", "ic", "map", "feedback", "deopt", "note"]}},
+  {"variant": "mandel.ctk", "tracks": {"stages": ["ign", "tjs", "mid"], "events": ["refused", "note"]}}
+]
+```
+
+The nouns are why one grammar serves three compilers. A question such as "which step changed the number of multiplies in this function" is a stage list, a node count and a difference between consecutive stages in every domain; only the track's name and the op's name change.
+
+## 8. Rows and their verbs
+
+A plan that lists things yields **rows**: stage rows, node rows, site rows, event rows. Every row list has the same verbs:
+
+| Verb | Meaning |
+| --- | --- |
+| `where(spec)`, `where(row => bool)` | Keep matching rows. A spec maps fields to a value, a `/regex/`, an array (any of), a parameter, or a nested spec. |
+| `select("a", "b.c", ...)`, `select(row => ({...}))` | Choose fields by name or dotted path, or compute new rows. |
+| `count()`, `limit(n)` | Count the rows, or keep the first `n`. |
+| `join(other, {on, as})` | Attach to each row the rows of `other` with the same key (chapter 11). |
+| `measure(metric)`, `changes()` | Evaluate a metric at each stage, and take differences (chapter 9). |
+| `cursor()` | An eager cursor for stepping through evaluated rows. |
+
+A stage row carries its `ordinal` (its position in the stream, never renumbered by filtering), its `name` (the pass or phase), `measures` (the domain's counts at that stage) and `delta` (the measures that moved since the previous stage of the track). Here are the passes that changed the instruction count of `sum_squares` by at least three:
+
+```js
+// capture: sum
+q.run(changed.where(s => Math.abs(s.delta.instructions ?? 0) >= 3).select("ordinal", "name", "measures.nodes", "delta.instructions")).rows
+```
+
+```json
+[
+  {"ordinal": 6, "name": "SROAPass", "measures.nodes": 13, "delta.instructions": -19},
+  {"ordinal": 89, "name": "LoopVectorizePass", "measures.nodes": 46, "delta.instructions": 29},
+  {"ordinal": 92, "name": "InstCombinePass", "measures.nodes": 42, "delta.instructions": -5},
+  {"ordinal": 93, "name": "SimplifyCFGPass", "measures.nodes": 36, "delta.instructions": -6},
+  {"ordinal": 97, "name": "LoopUnrollPass", "measures.nodes": 43, "delta.instructions": 7},
+  {"ordinal": 101, "name": "InstCombinePass", "measures.nodes": 40, "delta.instructions": -3},
+  {"ordinal": 103, "name": "LCSSAPass", "measures.nodes": 43, "delta.instructions": 3},
+  {"ordinal": 108, "name": "InstSimplifyPass", "measures.nodes": 40, "delta.instructions": -3}
+]
+```
+
+SROA turns the stack variables of the unoptimized function into SSA values, removing 19 instructions; the loop vectorizer adds 29 for a vector body and its remainder loop; later passes clean up. A stage picked with `at(name)`, `first()` or `last()` lists its nodes:
+
+```js
+// capture: sum
+q.run(fn.stages("middle").at("SROAPass").nodes({ op: ["phi", "load", "mul", "add"] }).select("id", "op", "label")).rows
+```
+
+```json
+[
+  {"id": 1, "op": "phi", "label": "%s.0 = phi i32 [ 0, %entry ], [ %add, %for.body ]"},
+  {"id": 2, "op": "phi", "label": "%i.0 = phi i32 [ 0, %entry ], [ %inc, %for.body ]"},
+  {"id": 8, "op": "load", "label": "%0 = load i32, ptr %arrayidx, align 4, !tbaa !5"},
+  {"id": 10, "op": "add", "label": "%add = add nsw i32 %s.0, %call"},
+  {"id": 11, "op": "add", "label": "%inc = add nsw i32 %i.0, 1"}
+]
+```
+
+A cursor steps through evaluated rows. A stage cursor also reports how the node counts changed since the previous stage, by op:
+
+```js
+// capture: sum
+const c = changed.cursor()
+```
+
+```js
+// capture: sum
+c.seek({ name: "LoopVectorizePass" }); ({ index: c.index, of: c.length, stage: c.row.name, ops: c.diff() })
+```
+
+```json
+{
+ "index": 23,
+ "of": 33,
+ "stage": "LoopVectorizePass",
+ "ops": {"op:icmp": 3, "op:br": 4, "op:urem": 1, "op:sub": 1, "op:phi": 5, "op:add": 6, "op:getelementptr": 4, "op:load": 2, "op:mul": 2, "op:call": 1}
+}
+```
+
+## 9. Measuring across stages: which step did it?
+
+A **metric** is a number computed at one stage. `q.count(q.nodes(spec))` counts the nodes that match a spec, in any domain, and `q.metric(name, g => ...)` computes anything from a stage's nodes and text. `stages.measure(metric)` evaluates a metric at every stage of a track, and `.changes()` takes the difference between consecutive stages. Which passes changed the number of loads in `sum_squares`?
+
+```js
+// capture: sum
+const loads = fn.stages("middle").measure(q.count(q.nodes({ op: "load" }))).changes()
+```
+
+```js
+// capture: sum
+q.run(loads.where({ status: "known" }).where(c => c.delta !== 0).select("ordinal", "stage", "before", "after", "delta")).rows
+```
+
+```json
+[
+  {"ordinal": 6, "stage": "SROAPass", "before": 8, "after": 1, "delta": -7},
+  {"ordinal": 89, "stage": "LoopVectorizePass", "before": 1, "after": 3, "delta": 2}
+]
+```
+
+Two passes did. SROA removed seven of the eight loads: they read stack slots that became SSA values, and only the load of `a[i]` remains. The loop vectorizer added two: its vector body loads `<4 x i32>` twice per iteration (it also interleaves the loop by two), and the scalar loop it keeps for the remaining elements still has its own load. The `status` of each change row decides whether its delta can be credited to a single pass:
 
 | Status | Meaning |
 | --- | --- |
-| `known` | Both prints are full prints at consecutive original ordinals. The delta belongs to this pass. |
-| `first` | The first row of the timeline, which has nothing to take a difference against. |
-| `unavailable` | This print cannot be measured, for example a loop fragment. |
-| `unknown` | The previous print was unavailable, so the difference restarts here. |
-| `gap` | The two rows are not adjacent in the stream. `skipped` and `skippedOrdinals` list what lies between them. |
+| `known` | Both stages were measured and are consecutive. The delta belongs to this stage. |
+| `first` | The first stage, with nothing before it. |
+| `unavailable` | This stage cannot be measured, for example a loop pass's print of one loop. |
+| `unknown` | The previous stage was unavailable, so the difference restarts here. |
+| `gap` | The two stages are not adjacent in the track, because the track was filtered before measuring. `skipped` lists what lies between them. |
 
-The `gap` status exists because filtering before taking differences changes the question. `middle.where(e => e.pass === "EarlyCSEPass").measure(loads).changes()` compares one EarlyCSE print with the next one, and every pass in between contributed to that delta. The engine marks such a row as a gap instead of crediting EarlyCSE with the whole change. Filter the change rows (as above), not the timeline, when you want per-pass attribution.
-
-Machine-function properties work the same way in the backend stream. `q.machine.property("NoVRegs")` is a boolean metric, and its first `known` change in `row`'s backend timeline is `false -> true` at ordinal 78, `virtregrewriter`, directly after `greedy` at 77. That is the point where register allocation finishes. Machine instruction metrics, such as spills, copies and MIR opcodes, are `unsupported` in this release.
-
-Functions sometimes continue under another name. In the PICOCALC-SHADOW-LLVM capture, for example, `kernel` takes over the body of its alias `checked_shadow` at GlobalOpt. `run.renames()` lists such renames. `timeline(phase, {follow: true})` uses each earlier name before its rename, and the rows say which name they measured.
-
-## 9. Dynamic evidence and its units
-
-Pass dumps are static: they say what code exists, not how often it runs. Executed work comes from `profiles`, a separate namespace with its own units. A profile *arm* is one compiled program, and its totals are summed over a workload (`opening-160-rows`, verified by `rowsVerified === 160`) inside a region (`row`, the measured row symbol):
-
-| Arm | executed instructions | direct stack loads |
-| --- | ---: | ---: |
-| `checked-gcc` | 1,136,142 | 1,120 |
-| `checked-llc` | 1,233,611 | 320 |
-| `checked-llc-nolsr` | 1,275,560 | 0 |
-| `typed-stock` | 3,608,697 | 936,328 |
-| `typed-scalar` | 3,199,910 | 729,553 |
-| `typed-pie` | 3,131,435 | 729,553 |
-
-For C arms, these are QEMU guest instructions inside the row symbol. For Typed arms, they are RV32 interpreter steps. Neither is cycles or board time, and the units in every result say so. `profiles.arm(name).describe()` explains what an arm *is*: its role, design and provenance, which totals it has, what a comparison between two arms isolates, and what it cannot attribute.
-
-Comparisons are plans too, and they check that their two sides measure the same thing:
+The other change rows of the same measurement are not zeros; they are stages the evidence cannot attribute:
 
 ```js
-const t = arm => profiles.arm(arm).region("row").workload("opening-160-rows").total("instructions")
-q.run(q.compare(t("checked-llc-nolsr"), t("checked-llc"))
-  .matchOn("workload", "region", "checkedContract", "unit")
-  .percentChange({denominator: "before"}))
-// -> delta -41,949 executed guest instructions, percent -3.29 (denominator 1,275,560)
+// capture: sum
+q.run(loads).rows.reduce((n, c) => (n[c.status] = (n[c.status] ?? 0) + 1, n), {})
 ```
 
-Loop strength reduction removes 3.3% of the checked row's executed instructions under `llc`. If the two sides differed in any `matchOn` key, the comparison would come back with status `incomparable` and a `null` delta. `q.add(t1, t2)` sums disjoint categories of one dimension. For example, `typed-stock`'s 936,328 stack loads plus its 353,778 stack stores are 1,290,106 direct stack accesses, and the result keeps the formula. Adding totals of different units, or totals that overlap, is refused (`incompatibleUnits`, `doubleCount`).
+```json
+{"first": 1, "known": 97, "unavailable": 15, "unknown": 5}
+```
 
-Device time is the third kind of evidence, and it has its own global. `hardware.pairs(baseline, candidate, phase)` returns within-block paired ESP32-P4 timings in microseconds. `hardware.loads(treatment)` returns on-device cold-compile costs. Keeping `hardware` apart from `profiles` is deliberate. An emulator count is not a device time, and no call converts one into the other. `simd` joins compiler SIMD decisions to complete per-PC execution histograms, and only when both name the same image SHA. Both namespaces exist only when their study is mounted.
+Fifteen of opt's prints show one loop, not the function (the LLVM guide explains why), so a count of the function's loads at those stages is `unavailable`, and the stage after each of the five runs of them is `unknown`. The `gap` status exists because filtering before differencing changes the question: `fn.stages("middle").where({name: "LoopVectorizePass"}).measure(m).changes()` compares one vectorizer print with the next one, and every pass in between contributed to that delta. Filter the change rows, as above, not the stages.
 
-## 10. When the evidence cannot answer
+## 10. The same verbs in another domain
+
+The grammar does not change with the compiler. Here is the same question about V8: in which of TurboFan's phases did the number of machine float multiplies in `point`, the inner function of the Mandelbrot kernel, change?
+
+```js
+// capture: v8
+const point = a.variant("mandel").function("point")
+```
+
+```js
+// capture: v8
+q.run(point.stages("turbofan").measure(q.count(q.nodes({ op: "Float64Mul" }))).changes().where({ status: "known" })
+  .where(c => c.delta !== 0).select("stage", "before", "after", "delta")).rows
+```
+
+```json
+[
+  {"stage": "V8.TFSimplifiedLowering", "before": 0, "after": 4, "delta": 4},
+  {"stage": "V8.TFEarlyOptimization", "before": 4, "after": 3, "delta": -1}
+]
+```
+
+Load elimination had already merged two of the six multiplies in the source with equal ones; simplified lowering chooses machine representations and turns the four left into `Float64Mul` nodes, and early optimization turns one of them, `2 * zr`, into an add. The V8 guide follows these multiplies one by one.
+
+## 11. Events, sites and joins
+
+An **event** is a record at a site: a remark of LLVM, a deoptimization of V8, a function `apps/js` refused to compile. `fn.events(kind)`, `v.events(kind)` and `a.events(kind)` select events of one kind, and every event has `kind`, `type`, `variant`, `function`, `site` and a `ref` to its evidence. V8's deoptimizations in the `v8` capture:
+
+```js
+// capture: v8
+q.run(a.events("deopt").select("variant", "function", "site.key", "site.text", "reason")).rows
+```
+
+```json
+[
+  {"variant": "probe", "function": "(top)", "site.key": "#80ef5560ffff@46", "site.text": "Add r2, [3]", "reason": "overflow"},
+  {"variant": "probe", "function": "add", "site.key": "add#1b8c75ed6ca1@2", "site.text": "Add a0, [0]", "reason": "not a Smi"},
+  {"variant": "probe", "function": "(top)", "site.key": "#80ef5560ffff@66", "site.text": "GetNamedProperty r5, [5], [13]", "reason": "Insufficient type feedback for generic named access"},
+  {"variant": "probe", "function": "add", "site.key": "add#1b8c75ed6ca1@2", "site.text": "Add a0, [0]", "reason": "not a Number or Oddball"}
+]
+```
+
+A **site key** names a site across runs and across tools. For V8 and `apps/js` it is the function's name, `#`, the first 12 hex digits of the SHA-256 of the function's bytecode, `@`, and the instruction's offset. Both domains compute it the same way from the same bytecode, so a join on `site` lines them up without any table of names. `rows.join(other, {on, as})` attaches to each row the array of `other`'s rows with the same key; nothing is dropped or repeated. Here are two instructions of `point`, with the last TurboFan graph's nodes and `apps/js`'s calls at each:
+
+```js
+// capture: v8+ctk
+const v8point = a.variant("mandel").function("point"), ctkpoint = a.variant("mandel.ctk").function("point")
+```
+
+```js
+// capture: v8+ctk
+q.run(v8point.sites().where({ offset: [21, 24] })
+  .join(v8point.stages("turbofan").last().nodes(), { on: "site", as: "turbofan" })
+  .join(ctkpoint.stages("mid").at("lower").nodes({ op: "call" }), { on: "site", as: "ours" })
+  .select(s => ({ key: s.key, text: s.text, turbofan: s.turbofan.map(n => n.op), ours: s.ours.map(n => n.label) }))).rows
+```
+
+```json
+[
+  {"key": "point#55160ecf8fad@21", "text": "Mul r1, [3]", "turbofan": ["Float64Mul"], "ours": ["%39 = call GenericMultiply(%93, %93)"]},
+  {"key": "point#55160ecf8fad@24", "text": "Add r4, [1]", "turbofan": ["Float64Add"], "ours": ["%42 = call GenericAdd(%107, %39)"]}
+]
+```
+
+TurboFan made one machine operation of each instruction; `apps/js` calls a generic builtin at each. That difference is the subject of the V8 guide's last chapter.
+
+Some fields name things that exist only inside one run: a heap address, a map, an optimization id. A join on such a field across two variants would pair unrelated objects, so it is refused:
+
+```js
+// capture: v8
+try { q.run(a.variant("mandel").events("map").join(a.variant("probe").events("map"), { on: "to" })) } catch (e) { e.message }
+```
+
+```json
+"[runLocalKey] join on to, which is meaningful only inside one run, across the variants mandel and probe\n  fix: join on a key valid across runs: { on: \"site\" } (site keys hold the bytecode or input digest)"
+```
+
+Within one variant the same join is valid; the V8 guide uses it to find the transition that made the map an inline cache saw.
+
+## 12. Comparisons and bundles
+
+`q.compare(left, right).matchOn(field)` pairs two row lists by a field and says, for each key, which side has it. Which passes changed `sum_squares` on x86-64 but not on wasm32?
+
+```js
+// capture: sum
+const wasm = a.variant("wasm32-o2").function("sum_squares")
+```
+
+```js
+// capture: sum
+q.run(q.compare(changed, wasm.stages("middle").where({ changed: true })).matchOn("name").where(r => r.only !== "both").select("name", "only")).rows
+```
+
+```json
+[
+  {"name": "LoopVectorizePass", "only": "left"},
+  {"name": "LoopLoadEliminationPass", "only": "left"},
+  {"name": "TailCallElimPass", "only": "left"}
+]
+```
+
+The loop vectorizer acted on x86-64 only: wasm32 without `-msimd128` has no vector instructions, and its cost model said so (the LLVM guide reads the remark). Two values of one kind compare too: `q.compare(before, after).percentChange()` gives a delta and a percentage, and refuses two values of different units.
+
+`q.run({name: plan, ...})` evaluates several plans in one call and returns a bundle that keeps their outputs apart:
+
+```js
+// capture: sum
+q.run({ x86: fn.stages("backend").count(), wasm: wasm.stages("backend").count() })
+```
+
+```json
+{
+ "kind": "bundle",
+ "outputs": {"x86": {"kind": "count", "value": 115, "unit": "stages", "of": "a.variant(\"x86_64-o2\").function(\"sum_squares\").stages(\"backend\")"}, "wasm": {"kind": "count", "value": 88, "unit": "stages", "of": "a.variant(\"wasm32-o2\").function(\"sum_squares\").stages(\"backend\")"}},
+ "keys": ["x86", "wasm"]
+}
+```
+
+## 13. Parameters, fragments, docs and notes
+
+**Parameters.** A plan can hold a parameter instead of a value, and be evaluated with different bindings. `q.param.choice(name, values)`, `q.param.int(name, {min, max, default})`, `q.param.regex`, `q.param.text` and `q.param.bool` declare one; `stages.names()` gives the choices for a stage parameter:
+
+```js
+// capture: sum
+const pass = q.param.choice("pass", fn.stages("middle").names())
+```
+
+```js
+// capture: sum
+const phis = fn.stages("middle").at(pass).nodes({ op: "phi" }).count()
+```
+
+```js
+// capture: sum
+["SROAPass", "LoopVectorizePass"].map(p => q.run(phis, { bindings: { pass: p } }).value)
+```
+
+```json
+[2, 9]
+```
+
+`plan.params()` lists the parameters anywhere in a plan with their kind and choices, which is what a user interface needs to draw a control for each. Handles are created at once, so a parameter cannot stand where a variant's name goes; `q.choose(param, {value: plan, ...})` picks between plans built in advance.
+
+**Fragments.** A fragment adds methods to handles, named and versioned so that a session can say which definitions it used. `q.fragment(name).on(target, {method: (handle, ...args) => plan})` defines one, `handle.use(fragment)` returns a copy of the handle with its methods, and `q.use(fragment)` installs it for the whole session:
+
+```js
+// capture: sum
+const sizes = q.fragment("guide.sizes.v1").on("function", {
+  grew: (f, track) => f.stages(track ?? "middle").where(s => s.delta && s.delta.instructions > 5).select("name", "delta.instructions"),
+})
+```
+
+```js
+// capture: sum
+q.run(fn.use(sizes).grew()).rows
+```
+
+```json
+[{"name": "LoopVectorizePass", "delta.instructions": 29}, {"name": "LoopUnrollPass", "delta.instructions": 7}]
+```
+
+Each domain ships fragments of shorthands this way (`llvm.v1`, `v8.v1`, `ctk.v1`). A fragment member that would hide a core member is refused, and so are two fragments that define the same member.
+
+**Docs and completion.** Every handle, plan, metric, parameter and fragment takes `doc({title, summary, ...})` or `doc((x, env) => {...})`, and `q.complete(x, prefix)` lists the members of `x` that start with a prefix, with their signatures and choices. A misspelled member is refused with the nearest one:
+
+```js
+// capture: sum
+q.complete(fn, "st")
+```
+
+```json
+[
+  {"insert": "stages(", "signature": "stages(track, options?)", "summary": "the function's stages in one track, in order", "from": "core", "choices": ["backend", "middle"]},
+  {"insert": "stats(", "signature": "stats(phase, ordinal?)", "summary": "the function's size at its last print (eager)", "from": "llvm.v1", "legacy": true, "grammar": "stages(track).last() → measures"}
+]
+```
+
+```js
+// capture: sum
+try { fn.stagez("middle") } catch (e) { e.message }
+```
+
+```json
+"[unknownMethod] a llvm function has no member stagez; did you mean stages(track, options?)?\n  fix: a.variant(\"x86_64-o2\").function(\"sum_squares\").stages(…)"
+```
+
+**Notes.** `q.session.note(site, text, attrs)` records a note at a site. A note is an event of kind `note` on that function, queryable like any other event, and it belongs to the session, never to the capture:
+
+```js
+// capture: v8
+q.session.note(point.site(21), "zi * zi: TurboFan keeps it as Float64Mul #77", { tag: "fmul" })
+```
+
+```json
+{"note": 1}
+```
+
+```js
+// capture: v8
+q.run(point.events("note").select("site.key", "text", "tag")).rows
+```
+
+```json
+[{"site.key": "point#55160ecf8fad@21", "text": "zi * zi: TurboFan keeps it as Float64Mul #77", "tag": "fmul"}]
+```
+
+## 14. When the evidence cannot answer
 
 The API distinguishes two kinds of "no", and treats them differently on purpose.
 
-A *refusal* means the question was malformed: an unknown variant, an ordinal out of range, a plan read as a value, or a comparison of incompatible units. Refusals are thrown as `[code] message` with a `fix:` line, and `err.code` carries the code:
+A **refusal** means the question was malformed: an unknown variant, an ordinal out of range, a plan read as a value, a join on a run-local key. Refusals are thrown as `[code] message`, with a `fix:` line, and `err.code` carries the code:
 
-```text
-[unknownVariant] variant "release" is unknown. Valid: checked, firmware, unchecked
-[ordinalOutOfRange] no event with ordinal 10000 in checked/middle (ordinals 0..194, 195 events)
+```js
+// capture: sum
+try { a.variant("x86_64-o3") } catch (e) { ({ code: e.code, message: e.message }) }
 ```
 
-A *scientific gap* means the question was well formed but the capture cannot answer it. Gaps come back as ordinary results, with a status and a reason:
-
-| Question | Result |
-| --- | --- |
-| `run.initialModule().sourceLocations({function: "row"})` | `unavailable`, `missingDebugLocations`: the module has no debug info |
-| `run.remarks().forEvent(e)` | `unavailable`, `missingRemarksArtifact`, which does not mean zero remarks |
-| `q.joinPCs(profiles.arm("checked-llvm"), run.finalImage())` | `unavailable`, with `reasons` `missingPCSamples` and `missingInput`: no per-PC samples and no registered final image |
-| a whole-function metric on a loop print | `unavailable`, `loopFragment` |
-| a function a module print does not define | `absent` |
-| an IR line the parser does not know | `unsupported` |
-
-The reason for the split is that a zero, an empty array or `undefined` would be indistinguishable from a real measurement of nothing. `q.capabilities()` lists every capability of the mounted archive with its status and the call to use, so you can check what is answerable before you build on it.
-
-Plans can take parameters. `q.param.int("minimum", {min: 1, max: 16, default: 1})` declares one, a predicate reads it through `ctx.param(minimum)` and lists it in `dependsOn`, and `q.run(plan, {bindings: {minimum: 4}})` evaluates with a value. Metric values are cached by definition, so a second binding reuses them. Reading a parameter the plan did not declare is refused with `[undeclaredParam]`.
-
-## 11. The compiler workbench
-
-The archive is fixed evidence about LLVM. The workbench half of the service is live. `compiler.at(rev)` loads the Typed compiler's files at a git revision into the session: the front end, the RV32 backend, the world assembler, and the `rv32-interp` and `typed-ray-bench` tools. `compiler.at("worktree")` loads them from disk instead.
-
-Several revisions coexist in one session, each evaluated in its own scope, so they share no module objects. A commit is evaluated once per session, and `compiler.at` returns the same object again. `"worktree"` re-reads the files on every call, so an edit shows up in the next cell.
-
-That makes before-and-after experiments a single cell. Example 17 compiles the ray tracer with the kernel policy at `04b0854`, the Step 19 compiler, and at the working tree. It then runs the opening frame of both on the native interpreter:
-
-| Revision | image bytes | frame steps | output digest |
-| --- | ---: | ---: | --- |
-| `04b0854` | 11,600 | 3,399,939 | `b3c26cc8` |
-| worktree | 11,544 | 3,239,635 | `b3c26cc8` |
-
-The equal digests show that both programs render the same frame. The working-tree compiler executes 4.7% fewer instructions for it, the effect of the induction-variable and argument-register changes of Steps 20 and 21.
-
-`rev.native.rayBench` is the revision's benchmark with the interpreter bound to `rv32`, the Go implementation. It takes about 50 ms per opening frame. `rev.rayBench` keeps the JavaScript reference, which takes 12 to 45 seconds in goja. Both return the same results, bytes, registers and per-PC counts. The equivalence is tested on 4,000 seeded random programs and on recorded frame digests.
-
-The compiler can also be observed while it works. `typedRv32.compile` accepts two callbacks:
-
-- `observeTape(name, phase, code)` receives a copy of each function's tape after every transform.
-- `observePlan(name, plan)` receives the operand-location plan of each function.
-
-In example 21, `typedRayInShadow`'s tape grows from 331 to 605 cells at the `version` phase, because loop versioning duplicates the loop into a guarded fast copy. The planner then scores 41 locations and assigns 21 register homes. Example 20 goes one level lower: it reads per-PC execution counts from a frame, finds the hottest instructions of `typedRayLitRow`, and classifies them with `rv32.classify`.
-
-## 12. Inputs, parameters, jobs and results
-
-A session reads its own inputs instead of receiving them through `eval`:
-
-- `repo.read(path)` returns a working-tree file as `{path, revision, sha256, bytes, text}` with `.json()`.
-- `repo.show(rev, path)` returns the same file at a commit.
-- `repo.list(dir)` lists a directory.
-- `mounts.NAME` holds a file given to `serve` with `--mount NAME=PATH`.
-
-Paths cannot leave the repository, not even through a symlink, and `.git` is not readable. This keeps large inputs out of the 64 KiB cell limit and puts a digest on every input.
-
-**Parameters.** A reusable script takes its parameters from `args`, which holds a fresh object in every cell. It is `{}` when none are given, so a script never picks up a value another script left behind. Values are JSON, so a string needs its quotes:
-
-```sh
-trace-repl eval --session "$sid" --arg rev='"04b0854"' --arg policies='["kernel", "default"]' < sweep.js
-trace-repl eval --session "$sid" --args-file arms.json --arg rev='"worktree"' < compile-cost.js
+```json
+{
+ "code": "unknownVariant",
+ "message": "[unknownVariant] variant \"x86_64-o3\" is unknown. Did you mean \"x86_64-o2\"? Valid: wasm32-o2, x86_64-o2\n  fix: use \"x86_64-o2\""
+}
 ```
 
-**Jobs.** Anything longer than the 15-second cell deadline runs as a *job*: a cell with its own deadline, up to the service's `--max-job` (10 minutes by default). A job runs in the same VM, so it sees every binding and its own declarations persist.
+An **evidence gap** means the question was well formed but the capture cannot answer it. Gaps come back as ordinary results with a status and a reason. `sum.c` was captured without debug information, so its functions have no source locations:
+
+```js
+// capture: sum
+q.run(fn.sites())
+```
+
+```json
+{
+ "kind": "rows",
+ "of": "a.variant(\"x86_64-o2\").function(\"sum_squares\").sites()",
+ "unit": "sites",
+ "status": "unavailable",
+ "reason": "missingDebugLocations",
+ "why": "the module given to the pipeline has no debug locations in sum_squares (capture with --debug-lines)",
+ "count": 0,
+ "rows": []
+}
+```
+
+| Status | Meaning | Example |
+| --- | --- | --- |
+| `absent` | The thing does not exist in this evidence. | A function TurboFan never compiled has no `turbofan` stages (`notCompiled`). |
+| `unavailable` | It may exist, but this capture did not record what answers it. | Sites without `--debug-lines`; IR metrics on a loop fragment; V8 inline caches captured with `--no-log-ic`. |
+| `unsupported` | The capture holds it, but this release cannot read it. | Nodes of a V8 text-only stage; an LLVM IR line the parser does not know. |
+
+The reason for the split is that a zero, an empty list or `undefined` would be indistinguishable from a real measurement of nothing. `q.capabilities()` lists what the mounted capture can answer before you build on it:
+
+```js
+// capture: sum
+q.capabilities().filter(c => !c.status.startsWith("available")).map(c => c.capability + ": " + c.status)
+```
+
+```json
+[
+  "IR metrics on loop fragments: unavailable",
+  "machine instruction metrics (spills, copies, MIR opcodes): unsupported",
+  "dynamic totals per arm (execution, typed): unavailable",
+  "per-row samples: inspect",
+  "PC samples and PC joins: unavailable",
+  "source locations: unavailable unless the module has debug info"
+]
+```
+
+## 15. Long work, inputs and results
+
+**Jobs.** Anything longer than the 15-second cell deadline runs as a **job**: a cell with its own deadline, up to the service's `--max-job` (10 minutes by default), in the same VM, so it sees every binding.
 
 ```sh
-trace-repl eval --session "$sid" --job --job-timeout 300 < tools/trace-repl/examples/19-policy-sweep.js
+trace-repl eval --session "$sid" --job --job-timeout 300 < sweep.js
 job=$(trace-repl eval --session "$sid" --job --detach --code 'longWork()')
 trace-repl job --session "$sid" --job-id "$job"          # state, and the result once finished
 trace-repl job --session "$sid" --job-id "$job" --stop   # interrupt it
 ```
 
-While a job holds a session, cells and other jobs sent to that session are refused at once with HTTP 409 and the job's ID, so they do not wait out their own deadlines. Ctrl-C on a waiting `eval --job` stops the job on the service. Example 19 is a job. It compiles the ray tracer under all five policies and runs each frame, which shows the compile-time and run-time trade the policies make:
+While a job holds a session, cells and other jobs sent to it are refused at once with HTTP 409 and the job's ID, so they never wait out their own deadlines.
 
-| Policy | frame steps | image bytes | host compile (one run) |
-| --- | ---: | ---: | ---: |
-| `stock` | 15,532,634 | 9,564 | 40 ms |
-| `interactive` | 8,997,126 | 6,792 | 54 ms |
-| `balanced` | 5,578,770 | 8,048 | 101 ms |
-| `default` | 4,888,369 | 11,964 | 135 ms |
-| `kernel` | 3,239,635 | 11,544 | 220 ms |
+**Parameters from the shell.** A reusable script takes its parameters from `args`, a fresh object in every cell (`{}` when none are given). Values are JSON, so a string needs its quotes:
 
-**Results.** A value worth keeping goes to `results.save(name, value)`. The service writes it as `NAME.json` in its results directory, which by default is the user cache directory and never the repository. The record names what produced the value:
+```sh
+trace-repl eval --session "$sid" --arg variant='"wasm32-o2"' < examples/capture/02-what-each-pass-did.js
+trace-repl eval --session "$sid" --args-file params.json < sweep.js
+```
 
-- the session, and whether a cell or a job saved it;
-- the SHA-256 and size of that cell's source, and its `args`;
-- the repository's checked-out commit;
-- every compiler revision the session loaded, with file digests.
+**Inputs.** A session reads its own inputs instead of receiving them through `eval`: `repo.read(path)` returns a working-tree file as `{path, revision, sha256, bytes, text}`, `repo.show(rev, path)` the same file at a commit, `repo.list(dir)` a directory, and `mounts.NAME` a file given to `serve` with `--mount NAME=PATH`. Paths cannot leave the repository, and `.git` is not readable.
 
-A result computed on `"worktree"` therefore still identifies the exact uncommitted files. `trace-repl results --name NAME` prints a record from the shell.
+**Results.** A value worth keeping goes to `results.save(name, value)`, which writes `NAME.json` in the service's results directory (`--results`, by default the user cache directory, never the repository). The record names what produced the value: the session, whether a cell or a job saved it, the SHA-256 and size of that cell's source, its `args`, and the repository's commit. `trace-repl results --name NAME` prints it from the shell.
 
-**Statistics.** Board studies all ask the same question: is the candidate faster than the control within each load block, and by how much? `stats.paired(rows, {key, control, candidate, value})` answers it in one place. Example 22 scores the RAY-PARITY run-15 board directly from its `rows.json`. Over six blocks the candidate saved a median 1.59% per block (11,164.5 µs to 10,986 µs), won all six, and the C frame was 7,733 µs. `stats.paired` refuses rows that match both arms, duplicate keys within an arm and keys present in only one arm. It returns the median of per-pair savings and, separately, the change between the arm medians, because those are different numbers.
+**Statistics.** `stats.median`, `stats.quantile` and `stats.paired(rows, {key, control, candidate, value})` answer the questions timing studies ask: is the candidate faster than the control within each block, and by how much. `stats.paired` refuses rows that match both arms, duplicate keys within an arm and keys present in only one arm.
 
-## 13. Sessions, limits and trust
+## 16. Sessions, limits and trust
 
-A service holds at most 32 sessions. A session that nobody has used for `--idle` (two hours by default; `0` disables the timeout) is unloaded with its bindings. A session that is running or queueing work is never idle. A later request to an unloaded session gets HTTP 404 with the reason, for example `session ... expired after 2h0m0s idle`. `trace-repl sessions` lists open sessions with their creation and last-use times, cell and job counts and any running job.
+A service holds at most 32 sessions. A session nobody has used for `--idle` (two hours by default; `0` disables it) is unloaded with its bindings, unless it is running or queueing work; a later request gets HTTP 404 with the reason. `trace-repl sessions` lists open sessions with their creation and last-use times, cell and job counts, and any running job. The per-request limits are 64 KiB of source, 64 KiB of `args`, 512 KiB of result and 15 seconds per cell; a session remembers its last 16 finished jobs.
 
-The per-request limits are 64 KiB of source, 64 KiB of `args`, 512 KiB of result and 15 seconds per cell. A session remembers its last 16 finished jobs.
-
-The service is for trusted researchers on one machine. It binds only loopback addresses, offers no general module loader, and reads files only inside the repository and the mounts. JavaScript can still allocate memory in the host process. If you need a hard memory limit, run the server under an operating-system resource boundary.
+The service is for trusted users on one machine. It binds only loopback addresses, offers no module loader, and reads files only inside the repository and the mounts. JavaScript can still allocate memory in the host process; for a hard memory limit, run the service under an operating-system resource boundary.
 
 ## Key points
 
-- The service inflates and verifies the evidence once, before it listens. Every reference a session hands out points at verified bytes.
+- A capture is a compiler's run, recorded once, with a digest for every byte; `serve` verifies all of it before it listens, so every reference a session hands out points at checked bytes.
 - A session keeps its bindings, so an investigation grows one cell at a time. Wrap reusable scripts in a function so they can be sent again.
-- Archive calls build plans, and `q.run(plan)` evaluates them. Results carry their unit, status, definition (`of`) and references.
-- Ordinals are positions in the original stream and never change under filtering. Attribute a change to a pass only when its status is `known`.
-- Static sites, executed instructions and device microseconds live in different namespaces with different units, and the API refuses to mix them.
+- Grammar calls build plans and `q.run` evaluates them. A result carries its unit, status, definition (`of`) and references.
+- Five nouns serve every compiler: functions, stages of a track, nodes, sites and events. Each domain says what they mean for its compiler; the verbs (`where`, `select`, `join`, `measure`, `changes`, `compare`) are the same everywhere.
+- Credit a change to a step only when its status is `known`. Filter the change rows, not the stages.
+- Site keys are built from content, not addresses, so they join across runs and across compilers. Keys that are meaningful in one run only are refused in a join across runs.
 - A malformed question is refused with a code and a fix. A question the evidence cannot answer returns `absent`, `unavailable` or `unsupported` with a reason, never zero.
-- `compiler.at(rev)` and `rv32` turn the same session into a compiler workbench. Long work runs as a job, and `results.save` keeps the answer with its provenance.
 
 ## Troubleshooting
 
 | Problem | Cause | Solution |
 | --- | --- | --- |
 | `[notEvaluated] this is a plan ...` | A result field such as `.value` was read on a plan. | Evaluate first: `q.run(plan).value`. |
-| `SyntaxError: Identifier 'row' has already been declared` | Top-level names last for the whole session. | Reuse the binding, declare it with `let`, or wrap the script in `(() => { ... })()`. |
-| `Cannot access a variable before initialization` | An earlier cell failed before initializing that `let`, `const` or `class`. | Use a new name, or open a new session; the hint names the binding. |
+| `SyntaxError: Identifier 'fn' has already been declared` | Top-level names last for the whole session. | Reuse the binding, declare it with `let`, or wrap the script in `(() => { ... })()`. |
+| `Cannot access a variable before initialization` | An earlier cell failed before initializing that `let`, `const` or `class`. | Use a new name, or open a new session. |
 | `cell stopped at its evaluation deadline` | The cell ran longer than 15 seconds. | Send it as a job: `eval --job --job-timeout 300`. |
 | HTTP 409 `session is busy with job ...` | A job holds the session. | Wait with `trace-repl job --job-id ID`, stop it with `--stop`, or use another session. |
-| HTTP 404 `session ... expired after 2h0m0s idle` | The session was unloaded after `--idle`. | Open a new session and rerun your setup cells. |
-| `missingDeviceStudy` or `missingSIMDStudy` | The service was started without that study. | Restart `serve` with `--device-study DIR` or `--simd-study FILE`, or report the value as unavailable. |
-| A change row has status `gap` | The timeline was filtered before taking differences. | Filter the change rows (`.changes().where(...)`), not the timeline. |
+| HTTP 404 `session ... expired after 2h0m0s idle` | The session was unloaded after `--idle`. | Open a new session and send your setup cells again. |
+| A change row has status `gap` | The stages were filtered before measuring. | Filter the change rows (`.changes().where(...)`), not the stages. |
+| `[runLocalKey] join on ...` | The join's key is an address or id that means something inside one run only. | Join on `site`, or join within one variant. |
+| `[unknownMethod] ... did you mean ...` | A misspelled member, or a domain's member on another domain's handle (`notInDomain`). | Use the member the message names; `q.complete(handle, "")` lists them. |
 | `--arg rev=worktree` is refused as not JSON | `--arg` values are JSON. | Quote strings: `--arg rev='"worktree"'`. |
-| `unknown flag` when a shell variable holds several flags | zsh does not split unquoted variables into words. | Use an array, `A=(--addr 127.0.0.1:3796); trace-repl open $A`, or write the flags out. |
-| `dial tcp 127.0.0.1:3791: connect: connection refused` | No service on that address, or it is still verifying the archive. | Check `tmux capture-pane -pt trace-repl` for "trace REPL ready", and use the same `--addr` as `serve`. |
+| `dial tcp 127.0.0.1:3791: connect: connection refused` | No service on that address, or it is still verifying the capture. | Wait for "trace REPL ready" in the service's output, and use the same `--addr` as `serve`. |
 
 ## See Also
 
-- `trace-repl help trace-repl-query-examples`: 25 runnable scripts with their outputs, from orientation to board statistics.
+- `trace-repl help trace-repl-llvm-guide`: the LLVM domain: opt and llc, IR metrics, loop fragments, remarks, comparisons, and the PicoCalc workbench.
+- `trace-repl help trace-repl-v8-guide`: the V8 domain: bytecode, feedback, TurboFan, inline caches, deopts, and the join with compiler-toolkit's `apps/js`.
 - `trace-repl help trace-repl-js-api`: every global, method, result shape, status and error code.
 - `trace-repl help trace-repl-cli-and-http`: commands, flags, logging, limits and the HTTP protocol.
-- `tools/trace-repl/README.md`: the original service notes, including the SIMD lab loader.
-- `ttmp/2026/11/21/PICOCALC-TRACE-REPL--a-persistent-compiler-evidence-repl-in-go-and-javascript/index.md`: the design history and the persona studies that shaped the API.
+- `trace-repl help trace-repl-capture`, `trace-repl-v8`, `trace-repl-ctk`: each domain's capture options and example scripts with their outputs.
