@@ -404,7 +404,7 @@ q.run(point.stages("turbofan").measure(q.count(q.nodes({ op: "Float64Mul" }))).c
 ]
 ```
 
-Load elimination had already merged two of the six multiplies in the source with equal ones; simplified lowering chooses machine representations and turns the four left into `Float64Mul` nodes, and early optimization turns one of them, `2 * zr`, into an add. The V8 guide follows these multiplies one by one.
+The load-elimination phase, which also runs value numbering, had already merged two of the six multiplies in the source with equal ones; simplified lowering chooses machine representations and turns the four left into `Float64Mul` nodes, and early optimization turns one of them, `2 * zr`, into an add. The V8 guide follows these multiplies one by one.
 
 ## 11. Events, sites and joins
 
