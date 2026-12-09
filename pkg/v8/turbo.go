@@ -77,6 +77,10 @@ type GraphNode struct {
 	Type      string // the typer's type of a graph node
 	Origin    Origin
 	Effects   string
+	// Dead marks a graph node Turbolizer printed with "live": false: no longer
+	// reachable from the graph's end. It stays in Phase.Nodes, because origin
+	// chains can pass through it, but it is neither counted nor queried.
+	Dead bool
 }
 
 // Origin is a node's NodeOrigin: the bytecode offset a graph builder node came
@@ -125,6 +129,7 @@ type jsonNode struct {
 	Type           string `json:"type"`
 	BlockID        *int   `json:"block_id"`
 	OpEffects      string `json:"op_effects"`
+	Live           *bool  `json:"live"`
 	SourcePosition *struct {
 		ScriptOffset int `json:"scriptOffset"`
 		InliningID   int `json:"inliningId"`
@@ -252,7 +257,7 @@ func (p *Phase) readGraph(raw json.RawMessage, shaft bool) error {
 	byID := map[int]*GraphNode{}
 	for _, n := range d.Data.Nodes {
 		g := &GraphNode{ID: n.ID, Op: n.Opcode, Label: n.Label, Block: -1, Position: -1, Inlining: -1, Type: n.Type, Effects: n.OpEffects,
-			Origin: Origin{BytecodePosition: -1, NodeID: -1}}
+			Origin: Origin{BytecodePosition: -1, NodeID: -1}, Dead: n.Live != nil && !*n.Live}
 		if shaft {
 			g.Op, g.Label = n.Title, n.Title
 			if n.BlockID != nil {
@@ -290,7 +295,13 @@ func (p *Phase) readGraph(raw json.RawMessage, shaft bool) error {
 			}
 		}
 	}
-	p.Edges, p.Blocks = len(d.Data.Edges), len(d.Data.Blocks)
+	// Edges into dead nodes are not counted: a live node's inputs are all live.
+	for _, e := range d.Data.Edges {
+		if g := byID[e.Target]; g == nil || !g.Dead {
+			p.Edges++
+		}
+	}
+	p.Blocks = len(d.Data.Blocks)
 	return nil
 }
 
@@ -380,9 +391,10 @@ func sequenceText(raw json.RawMessage) (string, error) {
 	return b.String(), nil
 }
 
-// summarize computes each phase's measures (node, edge and block counts and
-// op:<opcode> counts; lines for text) and a digest of its contents, which says
-// whether a stage changed anything since the previous stage of its track.
+// summarize computes each phase's measures (live node, edge and block counts,
+// op:<opcode> counts, and dead when Turbolizer printed dead nodes; lines for
+// text) and a digest of its live contents, which says whether a stage changed
+// anything since the previous stage of its track.
 func (t *Turbo) summarize() {
 	for _, p := range t.Phases {
 		m := map[string]int{}
@@ -394,11 +406,16 @@ func (t *Turbo) summarize() {
 			}
 			h.Write([]byte(p.Text))
 		} else {
-			m["nodes"], m["edges"] = len(p.Nodes), p.Edges
+			m["nodes"], m["edges"] = 0, p.Edges
 			if p.Track == "turboshaft" {
 				m["blocks"] = p.Blocks
 			}
 			for _, n := range p.Nodes {
+				if n.Dead {
+					m["dead"]++
+					continue
+				}
+				m["nodes"]++
 				m["op:"+n.Op]++
 				fmt.Fprintf(h, "%d %s %v\n", n.ID, n.Label, n.Inputs)
 			}

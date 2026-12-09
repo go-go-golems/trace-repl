@@ -501,6 +501,9 @@ func (c *Compile) buildNodes(v *Variant) {
 		k := c.shaftAt[p.Name]
 		out := make([]NodeRecord, 0, len(p.Nodes))
 		for _, n := range p.Nodes {
+			if n.Dead {
+				continue
+			}
 			var site *Site
 			var chain []Hop
 			attrs := map[string]any{"position": n.Position, "inlining": n.Inlining}

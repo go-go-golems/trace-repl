@@ -89,10 +89,15 @@ func TestGoldenProbe(t *testing.T) {
 // Design-doc 01 §2.7, observed on mandel: what TurboFan did to point and run, phase by phase.
 func TestGoldenMandel(t *testing.T) {
 	vm := v8Session(t, fixture)
-	// doc 01 §2.7 saw 91 nodes at EarlyOptimization running node directly; under the driver every run has 93
+	// live nodes only: EarlyOptimization also prints two dead Word32Equal nodes (93 in all), as doc 01 §2.7 counted
 	eq(t, vm, `q.run(point.stages("turbofan").select("name", "measures.nodes")).rows.map(r => r.name.replace("V8.TF", "") + " " + r["measures.nodes"])`,
 		`["BytecodeGraphBuilder 60", "Inlining 57", "EarlyGraphTrimming 57", "Typer 58", "TypedLowering 58", "LoopPeeling 84",
-		  "LoadElimination 60", "EscapeAnalysis 60", "SimplifiedLowering 71", "GenericLowering 98", "EarlyOptimization 93"]`)
+		  "LoadElimination 60", "EscapeAnalysis 60", "SimplifiedLowering 71", "GenericLowering 98", "EarlyOptimization 91"]`)
+	eq(t, vm, `q.run(point.stages("turbofan").last()).measures.dead`, `2`)
+	// Dead nodes are not the program: after inlining, run's call of point is dead, and no stage counts or lists it
+	eq(t, vm, `q.run(run.stages("turbofan").measure(q.count(q.nodes({ op: "JSCall" }))).select("stage", "value")).rows.slice(0, 2)`,
+		`[{"stage": "V8.TFBytecodeGraphBuilder", "value": 1}, {"stage": "V8.TFInlining", "value": 0}]`)
+	eq(t, vm, `(s => [s.measures.dead, s.measures["op:JSCall"]])(q.run(run.stages("turbofan").at("V8.TFInlining")))`, `[14, null]`)
 	// one SpeculativeNumberMultiply[Number] per * in the source, at bytecode offsets 15, 21, 37, 43, 61, 67
 	eq(t, vm, `q.run(point.stages("turbofan").first().nodes({ op: "SpeculativeNumberMultiply" }).select("site.offset")).rows.map(r => r["site.offset"]).sort((x, y) => x - y)`,
 		`[15, 21, 37, 43, 61, 67]`)

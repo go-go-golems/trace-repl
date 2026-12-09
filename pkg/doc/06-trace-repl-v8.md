@@ -72,7 +72,7 @@ A variant stores stdout as one verified stream (`stdout`), indexed at each bytec
 | `turboshaft` | Turboshaft's graph after each of its phases | operations: `op` is the operation, `attrs.block` its block, and the phase's side tables as `attrs.properties`, `attrs.types`, `attrs.representations`, `attrs.uses` |
 | `codegen` | the schedule, the three instruction sequences, code generation and the disassembly | none: `nodes()` answers `unsupported` (`textStage`); read them with `.text()` |
 
-A stage's `ordinal` is its index in the Turbolizer file's phases, and its `ref` cites that file and entry. Its `measures` are `nodes`, `edges` (and `blocks` for Turboshaft) and `op:<opcode>` counts, or `lines` for a text stage; `changed` says whether the stage differs from the previous one of its track, and `delta` holds the measures that moved. Nodes count with `q.count(q.nodes(spec))` in the unit "graph nodes".
+A stage's `ordinal` is its index in the Turbolizer file's phases, and its `ref` cites that file and entry. Its `measures` are `nodes`, `edges` (and `blocks` for Turboshaft) and `op:<opcode>` counts, or `lines` for a text stage. Turbolizer also prints nodes no longer reachable from the graph's end, marked dead (after inlining, `run`'s call of `point` is one): they are left out of `nodes()` and of every count, and `measures.dead` says how many there were. `changed` says whether the stage's live nodes differ from the previous stage of its track, and `delta` holds the measures that moved. Nodes count with `q.count(q.nodes(spec))` in the unit "graph nodes".
 
 **Where a node came from.** Every node's `site` is found through its origin chain, recorded in `attrs.chain`. A node the graph builder made names its bytecode offset; a node a later reducer made names the node it was made from. An inlined function's nodes name offsets in the inlined function, so their `site.function` is that function. A Turboshaft operation names an operation of its phase's input graph, and the first Turboshaft phase names a graph node, so the chain continues across the switch between the two IRs. A node whose chain ends nowhere (constants, the start node) has `site: null`.
 
@@ -153,7 +153,7 @@ TRACE_REPL=trace-repl SHOW=1 examples/v8/run-all.sh
    {"ordinal": 7, "name": "V8.TFEscapeAnalysis", "measures.nodes": 60, "changed": false},
    {"ordinal": 8, "name": "V8.TFSimplifiedLowering", "measures.nodes": 71, "changed": true},
    {"ordinal": 9, "name": "V8.TFGenericLowering", "measures.nodes": 98, "changed": true},
-   {"ordinal": 10, "name": "V8.TFEarlyOptimization", "measures.nodes": 93, "changed": true}],
+   {"ordinal": 10, "name": "V8.TFEarlyOptimization", "measures.nodes": 91, "changed": true}],
  "float64Mul": [
    {"stage": "V8.TFSimplifiedLowering", "before": 0, "after": 4, "delta": 4},
    {"stage": "V8.TFEarlyOptimization", "before": 4, "after": 3, "delta": -1}]
@@ -294,7 +294,7 @@ Node #77, a machine multiply in the last graph phase, was made by TypedLowering 
 ## Limits
 
 - **One V8.** The log, the listing and the Turbolizer JSON are internal formats; this domain reads V8 12.4.254.21's. Another version needs new parsers, tested on new captures.
-- **Observing changes the run.** Tracing turns off concurrent recompilation and moved the allocation of a feedback vector in one probe run. A capture says what V8 did in this run, not what it does; time a program without these flags. Under the driver, `point`'s last graph phase has 93 nodes; running `node mandel-900.js` directly gave 91.
+- **Observing changes the run.** Tracing turns off concurrent recompilation and moved the allocation of a feedback vector in one probe run. A capture says what V8 did in this run, not what it does; time a program without these flags.
 - **Feedback slots.** Which operand of an instruction is its feedback slot comes from a table of V8 12.4's bytecodes; a test checks that every slot the table names exists in the logged vectors, with a kind that fits the instruction.
 - **Turboshaft origins** are followed through the input graph of the phase they name. This was checked on `point` (every `FloatBinop` reaches an arithmetic instruction), not proven for every phase V8 may run.
 

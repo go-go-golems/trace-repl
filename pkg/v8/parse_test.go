@@ -171,8 +171,9 @@ func TestParseTurboTracks(t *testing.T) {
 	   "edges": [{"source": 1, "target": 2, "index": 0, "type": "control"}]}},
 	 {"name": "V8.TFTypedLowering", "type": "graph", "data": {"nodes": [
 	   {"id": 1, "label": "Start", "opcode": "Start"},
-	   {"id": 3, "label": "NumberMultiply", "opcode": "NumberMultiply", "origin": {"nodeId": 2, "reducer": "TypedOptimization", "phase": "V8.TFTypedLowering"}}],
-	   "edges": []}},
+	   {"id": 3, "label": "NumberMultiply", "opcode": "NumberMultiply", "origin": {"nodeId": 2, "reducer": "TypedOptimization", "phase": "V8.TFTypedLowering"}},
+	   {"id": 2, "label": "SpeculativeNumberMultiply[Number]", "opcode": "SpeculativeNumberMultiply", "live": false}],
+	   "edges": [{"source": 1, "target": 2, "index": 0, "type": "control"}]}},
 	 {"name": "schedule", "type": "schedule", "data": "--- BLOCK B0 ---\n  1: Start\n"},
 	 {"name": "V8.TFTurboshaftBuildGraph", "type": "turboshaft_graph", "data": {"nodes": [
 	   {"id": 0, "title": "FloatBinop", "block_id": 0, "origin": {"nodeId": 3, "reducer": "", "phase": "V8.TFTurboshaftBuildGraph"}}], "edges": [], "blocks": [{"id": 0}]}},
@@ -194,6 +195,10 @@ func TestParseTurboTracks(t *testing.T) {
 	}
 	if m := tb.Phases[0].Measures; m["nodes"] != 2 || m["edges"] != 1 || m["op:SpeculativeNumberMultiply"] != 1 {
 		t.Errorf("measures %v", m)
+	}
+	// a dead node (live: false) and the edge into it are not counted, but the chain still passes through it
+	if m := tb.Phases[1].Measures; m["nodes"] != 2 || m["dead"] != 1 || m["edges"] != 0 || m["op:SpeculativeNumberMultiply"] != 0 {
+		t.Errorf("measures with a dead node %v", m)
 	}
 	if tb.Phases[3].Custom["Types"][0] != "Float64" || tb.Phases[0].Nodes[1].Inputs[0] != 1 {
 		t.Errorf("custom data or inputs not read")
