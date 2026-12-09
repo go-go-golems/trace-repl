@@ -229,8 +229,10 @@ func openCapture(dir string) (*Archive, error) {
 	}
 	a.label = Label{Ticket: name, Title: m.Title, Dir: a.dir}
 	for variant, v := range m.Variants {
-		if !validName(variant) || v == nil || len(v.Streams) == 0 {
-			return nil, errors.Errorf("invalid capture variant %q: names use a-z, 0-9, '.', '_' and '-', and a variant needs at least one stream", variant)
+		// a variant's evidence is in streams (LLVM's dumps, V8's stdout), plain files (V8's log and TurboFan's
+		// JSON), or both; compiler-toolkit's stages file is a plain file alone
+		if !validName(variant) || v == nil || len(v.Streams)+len(v.Files) == 0 {
+			return nil, errors.Errorf("invalid capture variant %q: names use a-z, 0-9, '.', '_' and '-', and a variant needs at least one stream or file", variant)
 		}
 		a.variants = append(a.variants, variant)
 		initial, ok := v.Modules["initial"]

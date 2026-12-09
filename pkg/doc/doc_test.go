@@ -17,6 +17,7 @@ var pages = map[string]model.SectionType{
 	"trace-repl-cli-and-http":   model.SectionGeneralTopic,
 	"trace-repl-capture":        model.SectionTutorial,
 	"trace-repl-v8":             model.SectionTutorial,
+	"trace-repl-ctk":            model.SectionTutorial,
 }
 
 // Every page parses, keeps its slug and section type, and has a title and a short description.
@@ -80,6 +81,7 @@ func TestExamplesPageQuotesEveryScript(t *testing.T) {
 func TestCapturePageQuotesEveryScript(t *testing.T) {
 	quotesEveryScript(t, "05-trace-repl-capture.md", "../../examples/capture")
 	quotesEveryScript(t, "06-trace-repl-v8.md", "../../examples/v8")
+	quotesEveryScript(t, "07-trace-repl-ctk.md", "../../examples/ctk")
 }
 
 func quotesEveryScript(t *testing.T, name, dir string) {

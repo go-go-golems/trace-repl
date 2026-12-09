@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/go-go-golems/trace-repl/pkg/ctk"
 	"github.com/go-go-golems/trace-repl/pkg/llvm"
 	"github.com/go-go-golems/trace-repl/pkg/picocalc"
 	"github.com/go-go-golems/trace-repl/pkg/traceapi"
@@ -31,7 +32,7 @@ import (
 
 // domains are the compilers serve reads. Every session gets each domain's
 // bridge methods and query files, whether or not the capture has its variants.
-var domains = []tracedomain.Domain{llvm.Domain{}, v8.Domain{}}
+var domains = []tracedomain.Domain{llvm.Domain{}, v8.Domain{}, ctk.Domain{}}
 
 func serve(ctx context.Context, cfg settings) error {
 	logger := log.Logger

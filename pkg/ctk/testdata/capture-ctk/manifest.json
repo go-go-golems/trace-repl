@@ -1,0 +1,66 @@
+{
+  "format": "trace-repl-capture/v1",
+  "name": "ctk-fixture",
+  "title": "mandel-900.js compiled whole by compiler-toolkit apps/js",
+  "created": "2026-12-09T21:10:58Z",
+  "producer": {
+    "module": "github.com/go-go-golems/trace-repl",
+    "tool": "trace-repl capture",
+    "version": "(devel)"
+  },
+  "variants": {
+    "mandel.ctk": {
+      "compiler": "ctk",
+      "target": "apps/js whole program",
+      "level": "whole",
+      "inputs": [
+        {
+          "path": "<testdata>/mandel-900.js",
+          "sha256": "f00289a0780773ff663eae1e458279935cd5e6545ba4d3129cb275158581631f",
+          "bytes": 634
+        }
+      ],
+      "tools": {
+        "compiler-toolkit": "0223a369a5a31d3df388699a0aeaf6a60edd99d3",
+        "node": "v24.18.0",
+        "v8": "12.4.254.21"
+      },
+      "steps": [
+        {
+          "name": "apps/js stages",
+          "command": [
+            "node",
+            "--conditions=ctk-source",
+            "<compiler-toolkit>/apps/js/src/cli.ts",
+            "stages",
+            "mandel-900.js",
+            "-o",
+            "stages.json"
+          ],
+          "seconds": 4.595778121,
+          "maxRSSKiB": 357040
+        }
+      ],
+      "modules": {
+        "initial": {
+          "path": "mandel.ctk/program.js.gz",
+          "sha256": "f00289a0780773ff663eae1e458279935cd5e6545ba4d3129cb275158581631f",
+          "rawBytes": 634
+        }
+      },
+      "streams": {},
+      "files": {
+        "stages.json": {
+          "path": "mandel.ctk/stages.json.gz",
+          "sha256": "098985a9a47211f745c9281e63576766db0d7d76c5c48cc4fd628079e7248409",
+          "rawBytes": 1476033
+        },
+        "stderr.txt": {
+          "path": "mandel.ctk/stderr.txt.gz",
+          "sha256": "e0a8d4a122937e492622d4450a1ef4219cb0248658db69a099464599e5e59dc1",
+          "rawBytes": 90
+        }
+      }
+    }
+  }
+}

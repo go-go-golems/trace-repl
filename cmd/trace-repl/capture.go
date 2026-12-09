@@ -17,6 +17,7 @@ import (
 	"github.com/go-go-golems/glazed/pkg/cmds/values"
 	"github.com/go-go-golems/glazed/pkg/middlewares"
 	"github.com/go-go-golems/glazed/pkg/types"
+	"github.com/go-go-golems/trace-repl/pkg/ctk"
 	"github.com/go-go-golems/trace-repl/pkg/tracearchive"
 	"github.com/go-go-golems/trace-repl/pkg/tracecapture"
 	v8 "github.com/go-go-golems/trace-repl/pkg/v8"
@@ -62,6 +63,8 @@ type captureSettings struct {
 	V8Flags          string   `glazed:"v8-flags"`
 	TurboFilter      string   `glazed:"turbo-filter"`
 	KeepRecords      string   `glazed:"keep"`
+	CtkJS            string   `glazed:"ctk-js"`
+	CtkNode          string   `glazed:"ctk-node"`
 }
 
 func newCaptureCommand() *captureCommand {
@@ -83,7 +86,14 @@ program or --variant; --v8-flags gives the run its own V8 flags, and --into adds
     trace-repl capture mandel.js -o /tmp/mandel
     trace-repl capture mandel.js --variant sparkplug --v8-flags "--max-opt=1" --into /tmp/mandel
 
-See 'trace-repl help trace-repl-capture' and 'trace-repl help trace-repl-v8' for the format, sizes and choices.`),
+With --domain ctk, the same program is compiled whole by a compiler-toolkit checkout's apps/js (--ctk-js DIR),
+which records each function after each step of its compiler (ign, tjs, mid), keyed by the same bytecode sites:
+added to a V8 capture, one query joins our ops with V8's feedback and TurboFan's nodes.
+
+    trace-repl capture mandel.js --domain ctk --ctk-js ~/code/compiler-toolkit/apps/js --into /tmp/mandel
+
+See 'trace-repl help trace-repl-capture', 'trace-repl help trace-repl-v8' and 'trace-repl help trace-repl-ctk'
+for the format, sizes and choices.`),
 		cmds.WithArguments(
 			fields.New("inputs", fields.TypeStringList, fields.WithIsArgument(true), fields.WithRequired(true),
 				fields.WithHelp("C/C++ sources (.c, .cc, .cpp, .i) or LLVM modules (.ll, .bc); several are linked with llvm-link. Or one JavaScript program (.js, .cjs, .mjs)")),
@@ -91,8 +101,8 @@ See 'trace-repl help trace-repl-capture' and 'trace-repl help trace-repl-v8' for
 		cmds.WithFlags(
 			fields.New("output", fields.TypeString, fields.WithShortFlag("o"), fields.WithHelp("Capture directory to write (must not exist, unless --force); or give --into")),
 			fields.New("into", fields.TypeString, fields.WithHelp("Existing capture directory to add the new variants to (their names must be new); instead of --output")),
-			fields.New("domain", fields.TypeChoice, fields.WithChoices("auto", "llvm", "v8"), fields.WithDefault("auto"),
-				fields.WithHelp("Compiler domain; auto chooses by the inputs' extensions (.c .cc .cpp .cxx .i .ll .bc: llvm; .js .cjs .mjs: v8)")),
+			fields.New("domain", fields.TypeChoice, fields.WithChoices("auto", "llvm", "v8", "ctk"), fields.WithDefault("auto"),
+				fields.WithHelp("Compiler domain; auto chooses by the inputs' extensions (.c .cc .cpp .cxx .i .ll .bc: llvm; .js .cjs .mjs: v8); ctk: compiler-toolkit's apps/js (give --ctk-js)")),
 			fields.New("force", fields.TypeBool, fields.WithDefault(false), fields.WithHelp("Replace an existing capture directory")),
 			fields.New("name", fields.TypeString, fields.WithHelp("Capture name for help and /info (default: the directory name)")),
 			fields.New("title", fields.TypeString, fields.WithHelp("One-line description (default: functions, inputs and levels)")),
@@ -123,6 +133,8 @@ See 'trace-repl help trace-repl-capture' and 'trace-repl help trace-repl-v8' for
 			fields.New("turbo-filter", fields.TypeString, fields.WithDefault("*"), fields.WithHelp("v8: --trace-turbo-filter, one pattern: * (all), a name, a prefix*, -name (all but), - (all but anonymous functions), or '' (anonymous only)")),
 			fields.New("keep", fields.TypeChoice, fields.WithChoices(v8.KeepAll, v8.KeepProgram), fields.WithDefault(v8.KeepAll),
 				fields.WithHelp("v8: all keeps v8.log and stdout whole (node's own startup is most of them); program keeps the program's records and listings only")),
+			fields.New("ctk-js", fields.TypeString, fields.WithHelp("ctk: compiler-toolkit's apps/js directory, whose `stages` command compiles the program whole")),
+			fields.New("ctk-node", fields.TypeString, fields.WithHelp("ctk: the node that runs apps/js's command line (default: node on PATH); apps/js finds its own node 22.23.5 for the bytecode")),
 		),
 	)}
 }
@@ -144,6 +156,8 @@ func (c *captureCommand) RunIntoGlazeProcessor(ctx context.Context, parsed *valu
 		return captureLLVM(ctx, s, gp)
 	case "v8":
 		return captureV8(ctx, s, gp)
+	case "ctk":
+		return captureCtk(ctx, s, gp)
 	}
 	return errors.Errorf("no capture runner for domain %q", domain)
 }
@@ -288,6 +302,41 @@ func captureV8(ctx context.Context, s captureSettings, gp middlewares.Processor)
 	for _, k := range v8.Kinds {
 		row.Set(k, result.Events[k])
 	}
+	row.Set("storedBytes", result.StoredBytes)
+	row.Set("seconds", round(result.Seconds, 2))
+	return gp.AddRow(ctx, row)
+}
+
+func captureCtk(ctx context.Context, s captureSettings, gp middlewares.Processor) error {
+	if len(s.Inputs) != 1 {
+		return errors.Errorf("a ctk capture compiles one program; got %d inputs (capture each, then add it with --into)", len(s.Inputs))
+	}
+	opts := ctk.CaptureOptions{Program: s.Inputs[0], Force: s.Force, Name: s.Name, Title: s.Title, Variant: s.Variant, AppsJS: s.CtkJS, Node: s.CtkNode}
+	if !s.Quiet {
+		opts.Log = func(format string, args ...any) { fmt.Fprintf(os.Stderr, "capture: "+format+"\n", args...) }
+	}
+	var result *ctk.CaptureResult
+	dir, err := staged(s, func(output string) error {
+		opts.Output = output
+		var err error
+		result, err = ctk.Capture(ctx, opts)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	row := types.NewRow(
+		types.MRP("capture", dir),
+		types.MRP("variant", result.Variant),
+		types.MRP("program", result.Program),
+		types.MRP("functions", result.Functions),
+		types.MRP("compiled", result.Compiled),
+		types.MRP("refused", result.Refused),
+	)
+	for _, t := range ctk.Tracks {
+		row.Set(t, result.Stages[t])
+	}
+	row.Set("stagesBytes", result.StagesBytes)
 	row.Set("storedBytes", result.StoredBytes)
 	row.Set("seconds", round(result.Seconds, 2))
 	return gp.AddRow(ctx, row)
