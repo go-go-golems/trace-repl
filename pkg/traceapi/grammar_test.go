@@ -325,7 +325,7 @@ func TestQueryFilesHaveUniqueNames(t *testing.T) {
 	decl := regexp.MustCompile(`(?m)^  (?:function|class|const|let) ([A-Za-z_$][A-Za-z0-9_$]*)`)
 	seen := map[string]string{}
 	var dup []string
-	for _, dir := range []string{"query", "../llvm/query"} {
+	for _, dir := range []string{"query", "../llvm/query", "../v8/query"} {
 		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".js") {
 				return err

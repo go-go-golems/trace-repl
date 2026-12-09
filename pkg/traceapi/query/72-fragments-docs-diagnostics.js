@@ -310,7 +310,7 @@
       const fm = fragmentMembersFor(t, kind);
       Object.keys(fm).forEach(k => {
         const f = fm[k].fragment, d = f._doc && typeof f._doc === 'object' && f._doc.members ? f._doc.members[k] : null;
-        add({ name: k, from: f.name, signature: k + '(…)', summary: typeof d === 'string' ? d : d && d.summary ? d.summary : null });
+        add({ name: k, from: f.name, signature: d && d.signature ? d.signature : k + '(…)', summary: typeof d === 'string' ? d : d && d.summary ? d.summary : null });
       });
     }
     return out;

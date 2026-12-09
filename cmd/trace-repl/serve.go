@@ -22,6 +22,7 @@ import (
 	"github.com/go-go-golems/trace-repl/pkg/tracerepl"
 	"github.com/go-go-golems/trace-repl/pkg/tracerepo"
 	"github.com/go-go-golems/trace-repl/pkg/traceresults"
+	v8 "github.com/go-go-golems/trace-repl/pkg/v8"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -30,7 +31,7 @@ import (
 
 // domains are the compilers serve reads. Every session gets each domain's
 // bridge methods and query files, whether or not the capture has its variants.
-var domains = []tracedomain.Domain{llvm.Domain{}}
+var domains = []tracedomain.Domain{llvm.Domain{}, v8.Domain{}}
 
 func serve(ctx context.Context, cfg settings) error {
 	logger := log.Logger
