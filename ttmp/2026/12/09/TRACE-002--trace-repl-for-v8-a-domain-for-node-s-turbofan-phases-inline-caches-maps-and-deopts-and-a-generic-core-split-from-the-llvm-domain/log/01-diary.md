@@ -555,3 +555,77 @@ docmgr doc add --ticket TRACE-002 --doc-type log --title "Diary"
 ### Technical details
 
 - Branch `trace-002/v8-design` from origin/main `f51aa55`.
+
+## Step 8: Writing the guide, the second pass, the commit and the upload
+
+The guide was written in one draft from the evidence of Steps 1-7, then reread as its reader's only explanation. The
+review notes came first and the revisions after, as the writing-style reference asks. Then the ticket was committed
+and the guide uploaded.
+
+### Prompt Context
+
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Write the intern guide (prose, bullets, pseudocode, diagrams, API and file references),
+store it in the ticket, upload it.
+**Inferred user intent:** A document someone new can start phase 1 from.
+**Commit (code):** 7e7924c — "TRACE-002: design guide for a v8 domain and a generic core split from the LLVM code"
+
+### What I did
+
+- Before writing, checked six claims of the draft against the captures and sources: the OBJECT_PRINT lines
+  (`log.cc:1522-1530`), the capture tail (`capture.go:369-388`), the graph edge types (`control`, `effect`, `value`,
+  `context`, `frame-state` in point), Turboshaft origins (point's `FloatBinop` ops name graph nodes 97, 98, 77, 79, 78,
+  73), the `y` transition of the second probe (`map,Transition,456992,0x3041e6c92c41,0x3041e6c92c89,...,y`, the map
+  pt's LoadICs name), and the feedback behind each deopt (add opt 0: slot 0 SignedSmall; add opt 3: slot 0 Number; top
+  level opt 4: slot 13 LoadProperty UNINITIALIZED).
+- Review notes after the first draft: "sea-of-nodes", "Turboshaft" and "Smi" were used before being explained; §2.5
+  promised two transitions and showed one; the RSS figures were wrong (54,912 KiB was written as 54.9 MB); mandel's
+  stdout was given as 584 KB (it is 572,663 bytes); step 4 of the mandel story stated a merge by LoadElimination as fact
+  where it is an inference from the origin chains. All fixed; line counts corrected (`tracerepl` 1,446, PicoCalc
+  packages about 2,800).
+- Rewrapped every code-block line to at most 90 characters (the PDF does not wrap code); diagrams are ASCII, not Mermaid,
+  because pandoc does not render Mermaid.
+- `docmgr doc relate` (6 files on the guide, 3 on the diary, 2 on the index), 9 tasks (4 checked), a changelog entry,
+  the index overview; `docmgr doctor --ticket TRACE-002 --stale-after 30` → `All checks passed`.
+- `git commit` on `trace-002/v8-design` (the pre-commit hook's lint and test commands only match `*.go`; none changed).
+- Upload:
+
+```sh
+remarquee upload bundle "$PWD/ttmp/2026/12/09/TRACE-002--…/design-doc/01-a-v8-domain-for-trace-repl-analysis-design-and-implementation-guide.md" \
+  --name "TRACE-002 V8 domain for trace-repl" --remote-dir "/ai/2026/12/09/TRACE-002" --toc-depth 2 --non-interactive
+```
+
+### What worked
+
+- `OK: uploaded TRACE-002 V8 domain for trace-repl.pdf -> /ai/2026/12/09/TRACE-002`.
+
+### What didn't work
+
+- `remarquee upload md --dry-run` does not print pandoc's options, so whether code lines wrap in the PDF could not be
+  learned from it; the guide was wrapped to 90 columns instead.
+
+### What I learned
+
+- The guide is 1,790 lines (13,700 words); most of the length is the V8 record reference of §2 and the API of §5.
+
+### What was tricky to build
+
+- Keeping proposed APIs apart from observed output: every example result for a proposed method names the script that
+  computed it.
+
+### What warrants a second pair of eyes
+
+- Decisions D2-D4 (§4.7) are proposals, not decided with the user.
+- The PDF was not inspected on the device; the evidence is the upload result.
+
+### What should be done in the future
+
+- Phase 1 when the user schedules it.
+
+### Code review instructions
+
+- Read the guide's §2.4, §2.7 and §5.4 first; they carry the joins.
+
+### Technical details
+
+- reMarkable path: `/ai/2026/12/09/TRACE-002/TRACE-002 V8 domain for trace-repl`.
