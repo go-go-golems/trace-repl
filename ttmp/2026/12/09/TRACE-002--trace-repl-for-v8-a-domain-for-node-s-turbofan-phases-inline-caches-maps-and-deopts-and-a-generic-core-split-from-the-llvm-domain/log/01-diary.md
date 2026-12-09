@@ -1357,3 +1357,36 @@ core, so that phase 4's join with compiler-toolkit has a V8 side to join to.
   `{status: "unavailable", reason: "missingLogIC" | …, why}`. `v.doc().unavailable` lists `{kind, flag}`.
 - **The capture's flags, in order:** `TraceFlags`, then `--trace-turbo-filter=<filter>`, then `--v8-flags`. The
   environment holds `PROGRAM`, `PROGRAM_OUT` and an empty `NODE_OPTIONS`.
+
+## Step 13: Branch pushed, documents uploaded, project report in the vault
+
+Phases 1–3 are now on origin and on the reMarkable, and the vault has a project report on them. This step also
+records what phase 4 starts from: compiler-toolkit's `main` has moved on since design-doc 01 was written.
+
+### Prompt Context
+**User prompt (verbatim):** "yes" (answering whether to push `trace-002/v8-design` and upload the updated design docs
+and diary to `/ai/2026/12/09/TRACE-002`). The vault report answered: "also, write a detailed project report for the
+obsidian vault as a deep dive technical analysis blog post using a textbook writing style (no analogies, see skill).
+Commit and push the bsidian vault when done (go-go-parc vault)."
+**Assistant interpretation:** Push the branch, upload one bundle under a new name (the first version keeps its
+annotations), and write, commit and push the vault report.
+**Inferred user intent:** The work reviewable from GitHub, readable on the device, and kept as durable knowledge.
+
+### Evidence and commits
+- `git push -u origin trace-002/v8-design`: `a696f40..5c853e4  trace-002/v8-design -> trace-002/v8-design`.
+- `remarquee upload bundle` of design-doc 01, design-doc 02 and this diary, `--toc-depth 2`:
+  `OK: uploaded TRACE-002 design docs and diary after phase 3.pdf -> /ai/2026/12/09/TRACE-002`.
+- go-go-parc df2664e, pushed: `Projects/2026/12/09/PROJECT REPORT - trace-repl - V8 as a Second Domain - …md` (about
+  10,700 words). Its code excerpts and quoted messages were checked against the code before committing; three written
+  from memory were wrong and were corrected (`Bridge`'s `copyJSON` signature, the `unknownCompile` message, the size of
+  `pkg/v8`).
+
+### Noteworthy decisions or failures
+- The local compiler-toolkit `main` is 516 commits behind `origin/main` (032d0b0). There, `apps/js/src/speculate.ts`
+  (CTK-JS-003) already turns ign into checked tjs ops under a fixed int32 assumption, and says step 9 will replace that
+  assumption with the recorded feedback. Design-doc 01 §6.1 cites compiler-toolkit at b50fa0a; its file and line
+  references need checking against `origin/main` before phase 4 relies on them.
+
+### Remaining requirements and next action
+- 1ghd (phase 4): in compiler-toolkit, in its own ticket and worktree from `origin/main`, make apps/js write
+  `ctk-stages/1` (design-doc 01 §6.3) with each function's bytecode SHA-256; then `pkg/ctk` in trace-repl.
