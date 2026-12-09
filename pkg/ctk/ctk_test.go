@@ -132,6 +132,13 @@ func TestJoinWithV8(t *testing.T) {
 	}
 	eq(t, vm, `a.variants().map(v => v.variant + ":" + v.domain)`, `["mandel:v8", "mandel.ctk:ctk", "probe:v8"]`)
 	eq(t, vm, `ctk.functions().map(n => ctk.function(n).id === mandel.function(n).id)`, `[true, true, true]`)
+	eq(t, vm, `[ctk.describe().sameProgram, ctk.describe().programSHA256 === a.variant("mandel").describe().programSHA256]`, `[["mandel"], true]`)
+	// every ign op V8 gives a feedback slot (all with a slot but the context's) is at an instruction with that slot
+	eq(t, vm, `["point", "run"].map(n => q.run(ctk.function(n).stages("ign").last().nodes()
+			.where(o => typeof o.attrs.slot === "number" && !/^ctx_/.test(o.op))
+			.join(mandel.function(n).sites(), { on: "site", as: "v8" })
+			.select(o => ({ op: o.op, slot: o.attrs.slot, v8: o.v8.map(s => s.slot) }))).rows)
+		.map(rows => [rows.length, rows.every(r => r.v8.length === 1 && r.v8[0] === r.slot)])`, `[[13, true], [14, true]]`)
 	// every instruction has the same key and text in both (V8 adds a jump's target address, which is run-local)
 	eq(t, vm, `ctk.functions().map(n => {
 			const w = new Map(q.run(mandel.function(n).sites().select("key", "text")).rows.map(r => [r.key, r.text.replace(/ \(0x[0-9a-f]+ @ \d+\)$/, "")]));

@@ -153,7 +153,7 @@ One `add` in ign and one `generic_binary` in tjs become, in mid, a call of `Gene
 ## Limits
 
 - Only `apps/js`'s whole-program compiler is recorded: not the tiered compiler's versions of a function, and not what the backends make of mid (Wasm, native code).
-- A capture is of one program; the ctk variant and the v8 variant must be of the same program text for their keys to meet. When they are not, the keys differ and a join finds nothing: it never pairs different instructions.
+- A capture is of one program; the ctk variant and the v8 variant must be of the same program text for their keys to meet. When they are not, the keys differ and a join finds nothing: it never pairs different instructions. `a.variant("mandel.ctk").describe().sameProgram` lists the capture's variants of the same program text (`["mandel"]`).
 - A site's text is the instruction as `apps/js` prints it. V8 also prints a jump's target as an address (`JumpIfFalse [78] (0x250faebca069 @ 89)`), which is run-local; `apps/js` does not.
 - `stages.json` holds every op of every stage with its label: 1.5 MB for a program of three functions.
 

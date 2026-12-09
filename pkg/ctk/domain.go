@@ -202,6 +202,29 @@ func (d *Data) describe(v *Variant) map[string]any {
 	if vm := d.archive.Variant(v.Name); vm != nil {
 		out["tools"] = vm.Tools
 	}
+	out["sameProgram"] = d.sameProgram(v)
+	return out
+}
+
+// sameProgram are the capture's other variants of the same program text (by
+// the SHA-256 of their input): the ones whose site keys can meet this
+// variant's. A join does not need it (a key holds its function's bytecode
+// digest, so different programs' instructions never pair); it says why one
+// finds nothing.
+func (d *Data) sameProgram(v *Variant) []string {
+	out := []string{}
+	if v.File.Program.SHA256 == nil {
+		return out
+	}
+	for _, name := range d.archive.Variants() {
+		vm := d.archive.Variant(name)
+		if name == v.Name || vm == nil || len(vm.Inputs) != 1 {
+			continue
+		}
+		if vm.Inputs[0].SHA256 == *v.File.Program.SHA256 {
+			out = append(out, name)
+		}
+	}
 	return out
 }
 
