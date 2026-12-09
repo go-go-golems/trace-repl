@@ -92,13 +92,28 @@ func defaultFunction(a *tracearchive.Archive, given string) (string, error) {
 	return "", errors.New("give --function: the capture does not name exactly one printed function")
 }
 
+// chooseVariants picks the variants an offline query reads: LLVM's, whose
+// per-pass dumps these queries summarize. Another domain's variants are read
+// through serve and the query grammar.
 func chooseVariants(a *tracearchive.Archive, given []string) ([]string, error) {
+	llvm := a.VariantsOf("llvm")
 	if len(given) == 0 {
-		return a.Variants(), nil
+		if len(llvm) == 0 {
+			return nil, errors.Errorf("the capture has no LLVM variants (it has %s); the offline queries read LLVM's pass dumps: "+
+				"open the capture with serve and query it with the grammar (trace-repl help trace-repl-v8)", strings.Join(a.Variants(), ", "))
+		}
+		return llvm, nil
 	}
 	for _, v := range given {
 		if !contains(a.Variants(), v) {
 			return nil, errors.Errorf("unknown variant %q; available: %s", v, strings.Join(a.Variants(), ", "))
+		}
+		if c := a.Compiler(v); c != "llvm" {
+			have := "this capture has none"
+			if len(llvm) > 0 {
+				have = "this capture's are " + strings.Join(llvm, ", ")
+			}
+			return nil, errors.Errorf("variant %q is a %s variant; the offline queries read LLVM variants (%s): open the capture with serve for %s", v, c, have, v)
 		}
 	}
 	return given, nil

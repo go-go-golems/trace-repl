@@ -119,13 +119,16 @@ trace-repl eval --session "$sid" --code 'a.comparePasses({left: "x86_64-o2", rig
 trace-repl eval --session "$sid" --code 'f.remarks({kind: "passed"}).map(r => r.message)'
 ```
 
-The seven scripts in `examples/capture/` go further; their outputs are at the end of this page. `examples/capture/run-all.sh` captures `sum.c`, serves it and runs them all.
+The eight scripts in `examples/capture/` go further; their outputs are at the end of this page. `examples/capture/run-all.sh` captures `sum.c`, serves it and runs them all.
 
 ## The capture command
 
 ```text
 trace-repl capture INPUT... -o DIR [-f FUNCTION]... [-t TARGET]... [-O LEVEL]... [options]
+trace-repl capture INPUT... --into DIR [options]
 ```
+
+The inputs' extensions choose the compiler domain (`.c`, `.cc`, `.cpp`, `.cxx`, `.i`, `.ll`, `.bc`: LLVM; `.js`, `.cjs`, `.mjs`: V8, described in `trace-repl help trace-repl-v8`); `--domain` names it instead. `--into DIR` adds the new variants to an existing capture rather than writing a new one, so one capture can hold several programs, targets or compilers side by side.
 
 For every (target, level) pair, capture runs:
 
@@ -152,6 +155,8 @@ For every (target, level) pair, capture runs:
 | `-j, --jobs N` | Variants captured at once (default 1). |
 | `--clang`, `--opt`, `--llc`, `--llvm-link`, `--llvm-dis` | Tool binaries (default the `-18` names). |
 | `--force` | Replace an existing capture. |
+| `--into DIR` | Add the variants to the capture DIR instead of writing a new one (instead of `-o`). They are captured into a staging directory beside DIR, then moved in; a variant name DIR already has is refused, and DIR is verified again afterwards. |
+| `--domain D` | The compiler domain: `auto` (default: by the inputs' extensions), `llvm` or `v8`. |
 | `--keep-work` | Keep the uncompressed tool outputs in `DIR/work`. |
 
 ### Huge functions
@@ -221,9 +226,11 @@ DIR/<variant>/backend.log.gz, backend.index.json.gz
 DIR/<variant>/middle-remarks.yaml.gz, backend-remarks.yaml.gz
 ```
 
-`manifest.json` records, per variant, the compiler, target triple, level, printed functions and print mode, the inputs with their SHA-256, the tool versions, every command with its wall time and peak RSS, and for every file its path, SHA-256 and uncompressed length. Paths are relative to the capture and may not leave it. `serve` inflates every stream before it listens and checks it against the manifest and the index, so a damaged capture fails at startup.
+`manifest.json` records, per variant, the compiler (the domain that reads the variant; `llvm` here), target triple, level, printed functions and print mode, the inputs with their SHA-256, the tool versions, every command with its wall time and peak RSS, and for every file its path, SHA-256 and uncompressed length. Paths are relative to the capture and may not leave it. `serve` inflates every stream before it listens and checks it against the manifest and the index, so a damaged capture fails at startup.
 
 The format is open to other compilers. A stream declares its `dialect`: `llvm-new-pm` (opt), `llvm-legacy-pm` (llc), or `generic`. In a generic stream, every index entry names its own `pass` and, optionally, `function`, and its `header` is the dump's first line verbatim. Another compiler's archiver writes such a variant next to LLVM's, and `passes` and `compare` line the two up by pass name. Phases are named freely; `middle` and `backend` sort first.
+
+A variant may also list plain `files`: gzip files that are not dump streams (another compiler's JSON or logs), each with its path, SHA-256 and uncompressed length. `serve` checks them before it listens too, and a citation into one names the file's key, its digest and an entry the domain defines.
 
 The original PicoCalc capture layout (a docmgr ticket with `various/llvm-pipeline/manifest.json`) still opens unchanged.
 
@@ -234,9 +241,9 @@ Each script in `examples/capture/` is one expression that reads its parameters f
 ### 01. What the capture holds
 
 ```js
-// What the capture holds: variants (target, level), streams, and the exact commands that made them.
+// What the capture holds: LLVM variants (target, level), streams, and the exact commands that made them.
 // trace-repl eval --session "$sid" < 01-what-is-captured.js
-(() => a.variants().map(v => {
+(() => a.variants({ domain: "llvm" }).map(v => {
   const d = a.variant(v.variant).describe();
   return {variant: v.variant, target: d.capture.target, level: d.capture.level, functions: d.capture.functions,
     streams: v.phases.map(p => p.phase + ":" + p.events).join(" "), remarks: d.remarks,
@@ -390,6 +397,43 @@ The JavaScript metric parses each print in the session and agrees with `passes` 
  "%wide.load = load <4 x i32>, ptr %4, align 4, !tbaa !5",
  "%wide.load9 = load <4 x i32>, ptr %5, align 4, !tbaa !5"]
 ```
+
+### 08. The query grammar
+
+The same questions as 02, 05 and 06, asked in the grammar every compiler domain shares: stages of a track, nodes counted by a spec, events of one kind, and rows compared by a field (`q.help("grammar")`).
+
+```js
+// The query grammar (stages, nodes, events): what removed the allocas, which passes changed the
+// function on one target only, and the missed optimizations, as one bundle.
+// trace-repl eval --session "$sid" < 08-the-query-grammar.js
+(() => {
+  const fn = a.variant(args.variant ?? "x86_64-o2").function(args.fn ?? "sum_squares");
+  const other = a.variant(args.other ?? "wasm32-o2").function(args.fn ?? "sum_squares");
+  const allocas = q.count(q.nodes({ op: "alloca" }));
+  const changed = f => f.stages("middle").where({ changed: true });
+  return q.run({
+    allocas: fn.stages("middle").measure(allocas).changes().where({ status: "known" }).where(c => c.delta !== 0)
+      .select("stage", "ordinal", "before", "after", "delta"),
+    oneSideOnly: q.compare(changed(fn), changed(other)).matchOn("name").where(r => r.only !== "both").select("name", "only"),
+    missed: fn.events("remark").where({ type: "missed" }).select("pass", "name", "message"),
+  });
+})()
+```
+
+```json
+{"kind": "bundle", "outputs": {
+  "allocas": {"kind": "rows", "unit": "static instruction sites", "count": 1, "rows": [
+    {"stage": "SROAPass", "ordinal": 6, "before": 4, "after": 0, "delta": -4}]},
+  "oneSideOnly": {"kind": "rows", "unit": "keys", "count": 3, "rows": [
+    {"name": "LoopVectorizePass", "only": "left"}, {"name": "LoopLoadEliminationPass", "only": "left"},
+    {"name": "TailCallElimPass", "only": "left"}]},
+  "missed": {"kind": "rows", "unit": "events", "count": 2, "rows": [
+    {"pass": "slp-vectorizer", "name": "NotPossible", "message": "Cannot SLP vectorize list: vectorization was impossible with available vectorization factors"},
+    {"pass": "regalloc", "name": "SpillReloadCopies", "message": "2 virtual registers copies 6.250000e-01 total copies cost generated in function"}]}},
+ "keys": ["allocas", "oneSideOnly", "missed"]}
+```
+
+`allocas` is example 06's question about `alloca` instead of `load`: the stage rows carry `stage` and `track` besides today's change-row fields. `oneSideOnly` is `a.comparePasses` of example 05 as a comparison of two row lists.
 
 ## Troubleshooting
 

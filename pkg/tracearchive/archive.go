@@ -105,11 +105,14 @@ type Archive struct {
 	order            []streamID
 	variants         []string
 	profiles         map[string]*profile
+	files            map[fileID]*plainFile
 	streamInflations atomic.Uint64
 	inflatedBytes    atomic.Uint64
 	textReads        atomic.Uint64
 	profileReads     atomic.Uint64
 	profileLoads     atomic.Uint64
+	fileLoads        atomic.Uint64
+	fileBytes        atomic.Uint64
 }
 
 // Open reads the manifest and validates the indexes. Event bodies are inflated,
@@ -226,8 +229,10 @@ func openCapture(dir string) (*Archive, error) {
 	}
 	a.label = Label{Ticket: name, Title: m.Title, Dir: a.dir}
 	for variant, v := range m.Variants {
-		if !validName(variant) || v == nil || len(v.Streams) == 0 {
-			return nil, errors.Errorf("invalid capture variant %q: names use a-z, 0-9, '.', '_' and '-', and a variant needs at least one stream", variant)
+		// a variant's evidence is in streams (LLVM's dumps, V8's stdout), plain files (V8's log and TurboFan's
+		// JSON), or both; compiler-toolkit's stages file is a plain file alone
+		if !validName(variant) || v == nil || len(v.Streams)+len(v.Files) == 0 {
+			return nil, errors.Errorf("invalid capture variant %q: names use a-z, 0-9, '.', '_' and '-', and a variant needs at least one stream or file", variant)
 		}
 		a.variants = append(a.variants, variant)
 		initial, ok := v.Modules["initial"]
@@ -271,6 +276,9 @@ func openCapture(dir string) (*Archive, error) {
 				return nil, errors.Wrapf(err, "%s/%s remarks", variant, phase)
 			}
 			a.remarks[streamID{variant, phase}] = &remarkFile{path: path, spec: spec}
+		}
+		if err := a.openFiles(variant, v); err != nil {
+			return nil, err
 		}
 	}
 	a.sortStreams()
@@ -455,16 +463,18 @@ func (a *Archive) verified(id streamID, s *stream) (string, error) {
 }
 
 // Verify inflates every stream and checks it against the manifest digest and
-// its index, as the first Text call would. A service calls it before serving
-// so that each Ref it hands out cites bytes that were actually checked, and so
-// the first query does not pay for decompression. It is idempotent.
+// its index, as the first Text call would, and checks every plain file against
+// its digest, as the first File call would. A service calls it before serving
+// so that each Ref or FileRef it hands out cites bytes that were actually
+// checked, and so the first query does not pay for decompression. It is
+// idempotent.
 func (a *Archive) Verify() error {
 	for _, id := range a.order {
 		if _, err := a.verified(id, a.streams[id]); err != nil {
 			return err
 		}
 	}
-	return nil
+	return a.verifyFiles()
 }
 
 func (s *stream) inflate() ([]byte, error) {
@@ -503,12 +513,14 @@ func (s *stream) inflate() ([]byte, error) {
 }
 
 // Stats describes successful operations since Open, across all sessions.
-// Byte counts refer to retained decompressed streams, excluding metadata.
-// streamInflations equals the number of streams whose bytes have been verified.
+// inflatedBytes counts retained decompressed streams and fileBytes retained
+// plain files, both excluding metadata. streamInflations equals the number of
+// streams whose bytes have been verified, fileLoads the number of plain files.
 func (a *Archive) Stats() map[string]interface{} {
 	return map[string]interface{}{
 		"streamInflations": a.streamInflations.Load(), "inflatedBytes": a.inflatedBytes.Load(),
 		"moduleLoads": a.moduleLoads.Load(), "textReads": a.textReads.Load(), "profileReads": a.profileReads.Load(), "profileLoads": a.profileLoads.Load(),
+		"fileLoads": a.fileLoads.Load(), "fileBytes": a.fileBytes.Load(),
 	}
 }
 

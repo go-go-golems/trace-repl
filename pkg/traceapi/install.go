@@ -5,43 +5,83 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"sort"
 	"strings"
 
 	"github.com/dop251/goja"
 	"github.com/go-go-golems/trace-repl/pkg/tracearchive"
+	"github.com/go-go-golems/trace-repl/pkg/tracedomain"
 )
 
 //go:embed query/*.js
 var queryFiles embed.FS
 
-// library is the query language: the files in query/, in file-name order, inside one function that receives the
-// global object and the bridge. They share that function's scope (each uses names the others declare), as
-// compiler/typed/rv32/*.js share typed-rv32.js's.
-var library = func() string {
-	entries, err := queryFiles.ReadDir("query")
+// library is the query language: the core's files in query/ and every domain's query files, in file-name order
+// across all of them, inside one function that receives the global object and the bridge. They share that
+// function's scope (each uses names the others declare), as compiler/typed/rv32/*.js share typed-rv32.js's.
+// File names are unique across the core and the domains.
+func library(domains []tracedomain.Data) (string, error) {
+	core, err := fs.Sub(queryFiles, "query")
 	if err != nil {
-		panic(err)
+		return "", err
 	}
+	files := map[string][]byte{}
+	add := func(from fs.FS, owner string) error {
+		entries, err := fs.ReadDir(from, ".")
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".js") {
+				continue
+			}
+			if _, dup := files[e.Name()]; dup {
+				return fmt.Errorf("query file %s of %s has the name of another query file", e.Name(), owner)
+			}
+			text, err := fs.ReadFile(from, e.Name())
+			if err != nil {
+				return err
+			}
+			files[e.Name()] = text
+		}
+		return nil
+	}
+	if err := add(core, "the core"); err != nil {
+		return "", err
+	}
+	for i, d := range domains {
+		if err := add(d.QueryFiles(), fmt.Sprintf("domain %d", i)); err != nil {
+			return "", err
+		}
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	var b strings.Builder
 	b.WriteString("(function (root, bridge) {\n  'use strict';\n")
-	for _, e := range entries {
-		text, err := queryFiles.ReadFile("query/" + e.Name())
-		if err != nil {
-			panic(err)
-		}
-		b.Write(text)
+	for _, name := range names {
+		b.Write(files[name])
 	}
 	b.WriteString("})(typeof globalThis !== 'undefined' ? globalThis : this, typeof __trace !== 'undefined' ? __trace : undefined);\n")
-	return b.String()
-}()
+	return b.String(), nil
+}
 
-// Install binds one session's query functions to the shared read-only archive.
-// It must finish before the VM evaluates user input and must not race with any
-// other use of the VM; tracerepl runs it in the runtime initializer, before the
-// session is published. Every later call into the VM goes through its owner.
-func Install(vm *goja.Runtime, archive *tracearchive.Archive) error {
+// Install binds one session's query functions to the shared read-only archive
+// and to each domain's data (the llvm domain serves LLVM's per-pass summaries
+// and remarks; pkg/llvm). It must finish before the VM evaluates user input and
+// must not race with any other use of the VM; tracerepl runs it in the runtime
+// initializer, before the session is published. Every later call into the VM
+// goes through its owner.
+func Install(vm *goja.Runtime, archive *tracearchive.Archive, domains ...tracedomain.Data) error {
 	if vm == nil || archive == nil {
 		return fmt.Errorf("query runtime and evidence archive are required")
+	}
+	lib, err := library(domains)
+	if err != nil {
+		return err
 	}
 	copyJSON, err := importer(vm)
 	if err != nil {
@@ -71,45 +111,20 @@ func Install(vm *goja.Runtime, archive *tracearchive.Archive) error {
 			}
 			return vm.ToValue(s)
 		},
-		"stats":   func() goja.Value { return copyJSON(archive.Stats(), nil) },
-		"renames": func(variant string) goja.Value { return copyJSON(archive.Renames(variant)) },
+		"stats": func() goja.Value { return copyJSON(archive.Stats(), nil) },
 		"describe": func() goja.Value {
 			label := archive.Label()
 			return copyJSON(map[string]any{"ticket": label.Ticket, "title": label.Title, "name": label.String()}, nil)
 		},
-		"timeline": func(variant, phase, function string) goja.Value {
-			return copyJSON(archive.FunctionTimeline(variant, phase, function))
-		},
-		"passTotals": func(variant, phase, function string) goja.Value {
-			steps, err := archive.FunctionTimeline(variant, phase, function)
-			if err != nil {
-				return copyJSON(nil, err)
-			}
-			return copyJSON(tracearchive.TotalsByPass(steps), nil)
-		},
-		"comparePasses": func(left, right, phase, leftFn, rightFn string) goja.Value {
-			l, err := archive.FunctionTimeline(left, phase, leftFn)
-			if err != nil {
-				return copyJSON(nil, err)
-			}
-			r, err := archive.FunctionTimeline(right, phase, rightFn)
-			if err != nil {
-				return copyJSON(nil, err)
-			}
-			return copyJSON(tracearchive.ComparePasses(l, r), nil)
-		},
-		"remarkPhases": func(variant string) goja.Value {
-			phases := archive.RemarkPhases(variant)
-			if phases == nil {
-				phases = []string{}
-			}
-			return copyJSON(phases, nil)
-		},
-		"remarks": func(variant, phase string, filter map[string]any) goja.Value {
-			str := func(k string) string { v, _ := filter[k].(string); return v }
-			return copyJSON(archive.Remarks(variant, phase, tracearchive.RemarkFilter{Function: str("function"), Kind: str("kind"), Pass: str("pass"), Name: str("name")}))
-		},
 		"variantInfo": func(variant string) goja.Value { return copyJSON(archive.Variant(variant), nil) },
+		// domains names the compiler of every variant: the domain whose query files read it.
+		"domains": func() goja.Value {
+			out := map[string]string{}
+			for _, v := range archive.Variants() {
+				out[v] = archive.Compiler(v)
+			}
+			return copyJSON(out, nil)
+		},
 		"manifest": func() goja.Value {
 			return copyJSON(map[string]any{"format": archive.Format(), "manifest": archive.Manifest(), "dir": archive.Dir(), "phases": archive.Phases()}, nil)
 		},
@@ -128,6 +143,14 @@ func Install(vm *goja.Runtime, archive *tracearchive.Archive) error {
 			return vm.ToValue(text)
 		},
 	}
+	for _, d := range domains {
+		for name, method := range d.Bridge(vm, copyJSON) {
+			if _, dup := methods[name]; dup {
+				return fmt.Errorf("a domain's bridge method %s has the name of another bridge method", name)
+			}
+			methods[name] = method
+		}
+	}
 	for name, method := range methods {
 		if err := bridge.Set(name, method); err != nil {
 			return fmt.Errorf("installing archive.%s: %w", name, err)
@@ -136,7 +159,7 @@ func Install(vm *goja.Runtime, archive *tracearchive.Archive) error {
 	if err := vm.Set("__trace", bridge); err != nil {
 		return err
 	}
-	_, err = vm.RunScript("trace/query.js", library)
+	_, err = vm.RunScript("trace/query.js", lib)
 	if err != nil {
 		return fmt.Errorf("installing query language: %w", err)
 	}

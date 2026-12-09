@@ -50,7 +50,7 @@ ShowPerDefault: true
 SectionType: GeneralTopic
 ---
 
-`trace-repl` has three kinds of commands. `capture` writes a capture of an LLVM run. `functions`, `passes`, `remarks` and `compare` answer questions about a capture directly from the shell. `serve` opens a capture for JavaScript sessions, and seven client commands speak its HTTP protocol. This page lists them with their flags and output, then the service's limits, and then the protocol itself. `capture` and the four offline queries are described with examples in `trace-repl help trace-repl-capture`; this page lists only their flags. You need the protocol only if you write your own client, for example a Python loader that opens a session and checks example queries. For what to do with a session once it is open, read `trace-repl help trace-repl-user-guide`.
+`trace-repl` has three kinds of commands. `capture` writes a capture of an LLVM run or of a JavaScript program under V8. `functions`, `passes`, `remarks` and `compare` answer questions about a capture directly from the shell. `serve` opens a capture for JavaScript sessions, and seven client commands speak its HTTP protocol. This page lists them with their flags and output, then the service's limits, and then the protocol itself. `capture` and the four offline queries are described with examples in `trace-repl help trace-repl-capture`; this page lists only their flags. You need the protocol only if you write your own client, for example a Python loader that opens a session and checks example queries. For what to do with a session once it is open, read `trace-repl help trace-repl-user-guide`.
 
 ## Commands
 
@@ -81,8 +81,10 @@ Every command exits with status 0 on success and 1 on failure, printing the erro
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `INPUT...` | required | C or C++ sources (clang chooses the language by extension), or `.ll` or `.bc` modules. Several inputs are linked into one module. |
+| `INPUT...` | required | C or C++ sources (clang chooses the language by extension), or `.ll` or `.bc` modules; several inputs are linked into one module. Or one JavaScript program (`.js`, `.cjs`, `.mjs`), which chooses the v8 domain. |
 | `-o, --output` | required | The capture directory to create. |
+| `--into` | | An existing capture to add the new variants to, instead of `--output`; their names must be new. |
+| `--domain` | `auto` | `auto` (by the inputs' extensions), `llvm` or `v8`. |
 | `--force` | `false` | Replace an existing capture in `--output`. |
 | `--name`, `--title` | the output directory's name | Recorded in the manifest and shown by `info` and `a.manifest()`. |
 | `-f, --function` | all functions | Functions to print, repeatable or comma-separated (`-filter-print-funcs`). Also filters the stored remarks. |
@@ -102,6 +104,12 @@ Every command exits with status 0 on success and 1 on failure, printing the erro
 | `-j, --jobs` | `1` | Variants captured in parallel. |
 | `--keep-work` | `false` | Keep the uncompressed tool outputs under `OUTPUT/work`. |
 | `--quiet` | `false` | Log only warnings and errors while capturing. |
+| `--node` | `~/.cache/ctk-js/node-v22.23.5-linux-<arch>/bin/node`, then `node` on `PATH` | v8: the node binary; its V8 must be 12.4.254.21. |
+| `--v8-flags` | none | v8: the run's own V8 flags, split like a shell, after the tracing flags (`--max-opt=1`, `--no-log-ic`). Recorded as the variant's level. |
+| `--turbo-filter` | `*` | v8: `--trace-turbo-filter`: `*`, a name, `prefix*`, `-name` (all but), `-` (all but anonymous functions). |
+| `--keep` | `all` | v8: `program` keeps only the program's log records, listings and traces, about a fifth of the size. |
+
+`trace-repl help trace-repl-v8` describes a v8 capture and what it holds.
 
 ### functions, passes, remarks, compare
 

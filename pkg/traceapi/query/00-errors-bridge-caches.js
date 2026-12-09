@@ -41,6 +41,14 @@
       (s !== null ? ' Did you mean ' + JSON.stringify(s) + '?' : '') + ' Valid: ' + valid.join(', '),
       { fix: fix || (s !== null ? 'use ' + JSON.stringify(s) : undefined), valid: valid.slice() });
   }
+  // Missing evidence is a result, not an error (design-doc 02 §4.8): a reader that finds its records were not
+  // captured throws this marker, and the plan that asked answers { status, reason, why } instead of rows or a value.
+  function Unavailable(status, reason, why, extra) {
+    const e = QueryError(status, why);
+    e.unavailable = Object.assign({ status, reason, why }, extra || {});
+    return e;
+  }
+  function isUnavailable(err) { return !!(err && err.unavailable); }
   function requireString(value, what, fix) {
     if (typeof value !== 'string' || value === '')
       throw QueryError('badArgument', what + ' must be a non-empty string; got ' + JSON.stringify(value), { fix });
@@ -48,6 +56,11 @@
   }
 
   // ───────────────────────── bridge ─────────────────────────
+  // Whether the session's host provides a bridge method (domains add theirs: traceapi.Install).
+  function hasBridge(method) { return !!bridge && typeof bridge[method] === 'function'; }
+  function requireBridge(method, what) {
+    if (!hasBridge(method)) throw QueryError('unavailable', what + ' needs a host that provides __trace.' + method + ' (this session has none)');
+  }
   function callBridge(method, args) {
     if (!bridge || typeof bridge[method] !== 'function')
       throw QueryError('noBridge', '__trace.' + method + ' is not available in this session',

@@ -1,6 +1,6 @@
 module github.com/go-go-golems/trace-repl
 
-go 1.26.6
+go 1.26.12
 
 require (
 	github.com/dop251/goja v0.0.0-20261103151521-97b96e1e55f5

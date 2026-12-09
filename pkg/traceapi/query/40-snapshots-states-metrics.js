@@ -258,12 +258,23 @@
     if (v === undefined || typeof v === 'function') return runArgument(v, 1, true).what + ' (nothing was evaluated; not a zero)';
     return typeof v === 'object' ? 'an object with keys ' + Object.keys(v).slice(0, 6).join(', ') : typeof v + ' ' + JSON.stringify(v);
   }
-  function computeMetric(metric, snap) {
+  function computeMetric(metric, snap, ctx) {
     // Results are copied out of the cache so that a caller mutating a result cannot change later answers.
-    const k = snap.key + '#' + metric._spec.key;
+    // A metric whose definition holds parameters keys its values by their bindings; a lambda metric (q.metric)
+    // is never cached across runs, because lambdas never enter a cache key.
+    const spec = metric._spec;
+    if (spec.cache === false) return JSON.parse(JSON.stringify(spec.compute(snap, ctx || newContext())));
+    const k = snap.key + '#' + (spec.keyAt ? spec.keyAt(ctx || newContext()) : spec.key);
     let hit = cache.values.get(k);
-    if (hit === undefined) hit = cache.values.set(k, metric._spec.compute(snap));
+    if (hit === undefined) hit = cache.values.set(k, spec.compute(snap, ctx || newContext()));
     return JSON.parse(JSON.stringify(hit));
+  }
+  // A metric that counts nodes takes its unit from the domain that has the nodes (an LLVM node is a static
+  // instruction site, a V8 node a graph node).
+  function metricUnit(metric, domainName) {
+    if (metric._spec.unit) return metric._spec.unit;
+    const d = DOMAINS.get(domainName || 'llvm');
+    return d ? d.nodeUnit : 'nodes';
   }
   class MetricAt extends Plan {
     constructor(metric, state, requirement) {
@@ -278,7 +289,7 @@
     _eval(ctx) {
       const m = this._metric._spec;
       const snap = this._state._snapshot(ctx, m.fn, m.level);
-      const out = { kind: 'measurement', metric: m.label, definition: m.key, unit: m.unit, valueType: m.valueType, state: stateWitness(snap) };
+      const out = { kind: 'measurement', metric: m.label, definition: m.key, unit: metricUnit(this._metric, 'llvm'), valueType: m.valueType, state: stateWitness(snap) };
       if (snap.status !== 'available') {
         Object.assign(out, { status: snap.status, value: null, reason: snap.reason, why: snap.why || null });
         if (snap.unsupportedLines) out.unsupportedLines = snap.unsupportedLines.slice(0, 10);
@@ -289,7 +300,7 @@
         return Object.assign(out, { status: 'unavailable', value: null, reason: 'coverageNotModule', why: 'the print covers the function only, not the module' });
       if (this._req === 'machineFunction' && snap.coverage !== 'machineFunction')
         return Object.assign(out, { status: 'unavailable', value: null, reason: 'machineFunctionIncomplete', why: 'the print has the property line but no "# End machine code" line' });
-      const v = computeMetric(this._metric, snap);
+      const v = computeMetric(this._metric, snap, ctx);
       return Object.assign(out, v, { coverageRequired: this._req || (m.level === 'ir' ? 'function' : 'machine property line') });
     }
   }
@@ -369,14 +380,16 @@
     const fn = chooseFunction(sel._domain.fn, metric._spec.fn, null, sel._label);
     return new MeasureRows(sel, metric, fn);
   }
-  function measureEvent(e, metric, fn, d) {
+  // track is set when the timeline was reached as fn.stages(track): the row then also names its track and stage.
+  function measureEvent(e, metric, fn, d, ctx, track) {
     const m = metric._spec;
     const name = d && d.follow && fn === d.fn ? nameAt(d, e) : fn;
     let snap = m.level === 'machine' ? machineSnapshot(e, name) : irSnapshot(e, name);
     if (name !== fn) snap = Object.assign({}, snap, { aliasOf: fn });
-    const v = snap.status === 'available' ? computeMetric(metric, snap) : { status: snap.status, value: null, reason: snap.reason };
-    const row = { variant: e.variant, phase: e.phase, ordinal: e.ordinal, pass: e.pass, header: e.header, function: name,
-      status: v.status, value: v.value, reason: v.reason || null, coverage: snap.coverage || null, unit: m.unit, ref: e.ref };
+    const v = snap.status === 'available' ? computeMetric(metric, snap, ctx) : { status: snap.status, value: null, reason: snap.reason };
+    const row = track ? { track, stage: e.pass } : {};
+    Object.assign(row, { variant: e.variant, phase: e.phase, ordinal: e.ordinal, pass: e.pass, header: e.header, function: name,
+      status: v.status, value: v.value, reason: v.reason || null, coverage: snap.coverage || null, unit: metricUnit(metric, 'llvm'), ref: e.ref });
     if (d && d.follow) {
       row.followedAs = fn;
       const r = renameAt(d, e);
@@ -387,8 +400,8 @@
   class MeasureRows extends Rows {
     constructor(sel, metric, fn) {
       super('measurements', sel._label + '.measure(' + metric._spec.label + ')',
-        (ctx, visit) => sel._each(ctx, e => visit(measureEvent(e, metric, fn, sel._domain))),
-        { unit: metric._spec.unit, what: 'measurement' });
+        (ctx, visit) => sel._each(ctx, e => visit(measureEvent(e, metric, fn, sel._domain, ctx, sel._track))),
+        { unit: metricUnit(metric, 'llvm'), what: 'measurement' });
       this._sel = sel; this._metric = metric; this._fn = fn;
     }
     changes() { return new ChangeRows(this); }
@@ -403,7 +416,7 @@
         const positions = basePositions(sel, ctx);
         let prev = null;
         measure._each(ctx, row => { const c = changeRow(prev, row, positions, valueType); prev = row; return visit(c); });
-      }, { unit: measure._metric._spec.unit, what: 'change' });
+      }, { unit: metricUnit(measure._metric, 'llvm'), what: 'change' });
       this._measure = measure;
     }
   }
@@ -424,10 +437,14 @@
     return out;
   }
   function changeRow(prev, cur, positions, valueType) {
-    const out = { ordinal: cur.ordinal, pass: cur.pass, header: cur.header, from: prev ? prev.ordinal : null,
+    const out = cur.track ? { track: cur.track, stage: cur.stage } : {};
+    return changeFields(out, prev, cur, positions, valueType);
+  }
+  function changeFields(out, prev, cur, positions, valueType) {
+    Object.assign(out, { ordinal: cur.ordinal, pass: cur.pass, header: cur.header, from: prev ? prev.ordinal : null,
       fromPass: prev ? prev.pass : null, before: prev ? prev.value : null, after: cur.value, delta: null,
       changed: null, transition: null, status: null, reason: null, skipped: null, skippedOrdinals: null, endpointDelta: null,
-      unit: cur.unit, ref: cur.ref };
+      unit: cur.unit, ref: cur.ref });
     if (cur.followedAs) {      // a followed timeline: the name the function had at this ordinal, and the rename here
       out.function = cur.function;
       if (cur.rename) out.rename = cur.rename;

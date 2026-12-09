@@ -1,0 +1,220 @@
+{
+  "format": "trace-repl-capture/v1",
+  "name": "v8-fixture",
+  "title": "mandel-900.js under node v22.23.5 (V8 12.4.254.21)",
+  "created": "2026-12-09T19:18:00Z",
+  "producer": {
+    "module": "github.com/go-go-golems/trace-repl",
+    "tool": "trace-repl capture",
+    "version": "(devel)"
+  },
+  "variants": {
+    "mandel": {
+      "compiler": "v8",
+      "target": "node v22.23.5",
+      "level": "default",
+      "inputs": [
+        {
+          "path": "<testdata>/mandel-900.js",
+          "sha256": "f00289a0780773ff663eae1e458279935cd5e6545ba4d3129cb275158581631f",
+          "bytes": 634
+        }
+      ],
+      "tools": {
+        "node": "v22.23.5",
+        "v8": "12.4.254.21-node.57"
+      },
+      "steps": [
+        {
+          "name": "node",
+          "command": [
+            "node",
+            "--no-logfile-per-isolate",
+            "--logfile=v8.log",
+            "--log-ic",
+            "--log-maps",
+            "--log-deopt",
+            "--log-feedback-vector",
+            "--log-function-events",
+            "--trace-turbo",
+            "--trace-turbo-path=turbo",
+            "--print-bytecode",
+            "--print-bytecode-filter=*",
+            "--trace-deopt-verbose",
+            "--trace-opt-verbose",
+            "--allow-natives-syntax",
+            "--trace-turbo-filter=*",
+            "driver.cjs"
+          ],
+          "seconds": 0.958229425,
+          "maxRSSKiB": 54740
+        }
+      ],
+      "modules": {
+        "initial": {
+          "path": "mandel/program.js.gz",
+          "sha256": "f00289a0780773ff663eae1e458279935cd5e6545ba4d3129cb275158581631f",
+          "rawBytes": 634
+        }
+      },
+      "streams": {
+        "stdout": {
+          "path": "mandel/stdout.log.gz",
+          "sha256": "6594ccb8a3565aff99b8fa2f2661cabd0d1e3bab9d4785e186430fe73c24e1d6",
+          "rawBytes": 14584,
+          "note": "records and listings of the program's script only (capture --keep program); node's own were dropped",
+          "index": "mandel/stdout.index.json.gz",
+          "dialect": "generic",
+          "dumps": 10,
+          "command": [
+            "node",
+            "--no-logfile-per-isolate",
+            "--logfile=v8.log",
+            "--log-ic",
+            "--log-maps",
+            "--log-deopt",
+            "--log-feedback-vector",
+            "--log-function-events",
+            "--trace-turbo",
+            "--trace-turbo-path=turbo",
+            "--print-bytecode",
+            "--print-bytecode-filter=*",
+            "--trace-deopt-verbose",
+            "--trace-opt-verbose",
+            "--allow-natives-syntax",
+            "--trace-turbo-filter=*"
+          ]
+        }
+      },
+      "files": {
+        "program.out": {
+          "path": "mandel/program.out.gz",
+          "sha256": "1b01f2081cf687603c6152ea8ead32bb09532ec690a18348f39b96d175863303",
+          "rawBytes": 8
+        },
+        "turbo/turbo-point-0.json": {
+          "path": "mandel/turbo/turbo-point-0.json.gz",
+          "sha256": "ce30f0096ce7bd63ba3376eefff299d20bce63917957fbfe62d1b7fdbe3ff6c1",
+          "rawBytes": 858672
+        },
+        "turbo/turbo-run-1.json": {
+          "path": "mandel/turbo/turbo-run-1.json.gz",
+          "sha256": "a252943ae98402da27e4ce37903923202876f1ccbdf7944b59f06c0f8af7021a",
+          "rawBytes": 1517857
+        },
+        "v8.log": {
+          "path": "mandel/v8.log.gz",
+          "sha256": "493e1f9b02e39fad2c8265b360885d12ce4dc77685e8f1000573c50ded2f7633",
+          "rawBytes": 8418,
+          "note": "records and listings of the program's script only (capture --keep program); node's own were dropped"
+        }
+      }
+    },
+    "probe": {
+      "compiler": "v8",
+      "target": "node v22.23.5",
+      "level": "default",
+      "inputs": [
+        {
+          "path": "<testdata>/probe.js",
+          "sha256": "ad5e03c3b080e636e8e83b6a8c843a4c6d9edfd8d1dc737544a24c65ae82ba6b",
+          "bytes": 208
+        }
+      ],
+      "tools": {
+        "node": "v22.23.5",
+        "v8": "12.4.254.21-node.57"
+      },
+      "steps": [
+        {
+          "name": "node",
+          "command": [
+            "node",
+            "--no-logfile-per-isolate",
+            "--logfile=v8.log",
+            "--log-ic",
+            "--log-maps",
+            "--log-deopt",
+            "--log-feedback-vector",
+            "--log-function-events",
+            "--trace-turbo",
+            "--trace-turbo-path=turbo",
+            "--print-bytecode",
+            "--print-bytecode-filter=*",
+            "--trace-deopt-verbose",
+            "--trace-opt-verbose",
+            "--allow-natives-syntax",
+            "--trace-turbo-filter=-",
+            "driver.cjs"
+          ],
+          "seconds": 0.965664871,
+          "maxRSSKiB": 55252
+        }
+      ],
+      "modules": {
+        "initial": {
+          "path": "probe/program.js.gz",
+          "sha256": "ad5e03c3b080e636e8e83b6a8c843a4c6d9edfd8d1dc737544a24c65ae82ba6b",
+          "rawBytes": 208
+        }
+      },
+      "streams": {
+        "stdout": {
+          "path": "probe/stdout.log.gz",
+          "sha256": "b2fa6c0f5ac864ce720b249fa1cd2c8545c5c6e2f058402c422d2e120510acdc",
+          "rawBytes": 22524,
+          "note": "records and listings of the program's script only (capture --keep program); node's own were dropped",
+          "index": "probe/stdout.index.json.gz",
+          "dialect": "generic",
+          "dumps": 23,
+          "command": [
+            "node",
+            "--no-logfile-per-isolate",
+            "--logfile=v8.log",
+            "--log-ic",
+            "--log-maps",
+            "--log-deopt",
+            "--log-feedback-vector",
+            "--log-function-events",
+            "--trace-turbo",
+            "--trace-turbo-path=turbo",
+            "--print-bytecode",
+            "--print-bytecode-filter=*",
+            "--trace-deopt-verbose",
+            "--trace-opt-verbose",
+            "--allow-natives-syntax",
+            "--trace-turbo-filter=-"
+          ]
+        }
+      },
+      "files": {
+        "program.out": {
+          "path": "probe/program.out.gz",
+          "sha256": "f5985ba57730e0f0184c847d3b25bc3c2c66afabc5b6df11430f088e1479b56e",
+          "rawBytes": 15
+        },
+        "turbo/turbo-add-0.json": {
+          "path": "probe/turbo/turbo-add-0.json.gz",
+          "sha256": "e5d38821fde24f545379ad2d1b1383096f76ea2f29911c207897d71c31b2c8b1",
+          "rawBytes": 299411
+        },
+        "turbo/turbo-add-3.json": {
+          "path": "probe/turbo/turbo-add-3.json.gz",
+          "sha256": "25417d4eda95ee16026fef5568b1783cca7316849d99a40c6b0b89ec2b5ac900",
+          "rawBytes": 499353
+        },
+        "turbo/turbo-pt-1.json": {
+          "path": "probe/turbo/turbo-pt-1.json.gz",
+          "sha256": "29a78c82daded08804b0619d711eb12fd55ece5c834a32758c5306b17a0af728",
+          "rawBytes": 334244
+        },
+        "v8.log": {
+          "path": "probe/v8.log.gz",
+          "sha256": "d3d15fe13b27506ab2462e485e580ccab718098f8a813e2f441cc8c0015fa76f",
+          "rawBytes": 17125,
+          "note": "records and listings of the program's script only (capture --keep program); node's own were dropped"
+        }
+      }
+    }
+  }
+}
