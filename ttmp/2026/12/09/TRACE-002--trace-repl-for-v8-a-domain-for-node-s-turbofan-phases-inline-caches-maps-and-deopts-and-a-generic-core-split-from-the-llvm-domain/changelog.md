@@ -62,3 +62,12 @@ Phase 4: compiler-toolkit's apps/js writes ctk-stages/1 (CTK-JS-TRACE-REPL); pkg
 ### Related Files
 
 - /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/ctk/domain.go — the ctk domain
+
+## 2026-12-09
+
+Three guides replace the one PicoCalc-era user guide: trace-repl-user-guide (what every domain shares), trace-repl-llvm-guide (opt and llc, loop fragments, metrics, remarks, the PicoCalc workbench) and trace-repl-v8-guide (V8's pipeline on point, ending with the join against apps/js). pkg/doc's TestGuideCells runs every cell against the test captures. Pushed to main (4a0b29c, 18dfeb0); compiler-toolkit's apps/js/docs/trace-repl.md is on #55.
+
+### Related Files
+
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/doc/09-trace-repl-v8-guide.md — the V8 guide
+- /home/manuel/code/wesen/go-go-golems/trace-repl-v8-design/pkg/doc/guides_test.go — runs every guide cell against the test captures
