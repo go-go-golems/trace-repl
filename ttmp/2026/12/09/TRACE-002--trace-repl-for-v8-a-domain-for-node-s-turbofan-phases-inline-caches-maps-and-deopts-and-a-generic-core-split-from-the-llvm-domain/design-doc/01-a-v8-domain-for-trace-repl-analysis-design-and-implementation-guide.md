@@ -24,10 +24,10 @@ RelatedFiles:
     - Path: repo://pkg/traceplugin/plugin.go
       Note: The plugin boundary a domain extends
 ExternalSources: []
-Summary: How trace-repl works today, what V8 (node 22.23.5) exposes about a function's way through Ignition, inline caches, maps, TurboFan's phases and deoptimization, and how to add a v8 domain beside the LLVM code by splitting trace-repl into a generic core and domains, with joins to compiler-toolkit's apps/js.
-LastUpdated: 2026-12-09T13:30:00-05:00
+Summary: How trace-repl works today, what V8 (node 22.23.5) exposes about a function's way through Ignition, inline caches, maps, TurboFan's phases and deoptimization, and how to add a v8 domain beside the LLVM code by splitting trace-repl into a generic core and domains, with joins to compiler-toolkit's apps/js. Second revision: snapshots, tracks, sites and file references in the core; canonical keys; the query API moved to design-doc 02.
+LastUpdated: 2026-12-09T13:05:33-05:00
 WhatFor: Starting the core/domain split or the v8 domain; understanding what V8's traces contain and how they join
-WhenToUse: Before writing code in phases 1 to 4 of TRACE-002, or before reading a V8 capture by hand
+WhenToUse: Before writing code in phases 1 to 5 of TRACE-002, or before reading a V8 capture by hand
 ---
 
 # A V8 domain for trace-repl: analysis, design and implementation guide
@@ -37,7 +37,15 @@ WhenToUse: Before writing code in phases 1 to 4 of TRACE-002, or before reading 
 This guide is for an engineer who knows Go and JavaScript but has not worked on trace-repl or inside V8. It explains
 what trace-repl does today, what V8 can be made to print about a JavaScript function, and how to extend trace-repl so
 that it answers questions about V8 the way it answers them about LLVM. Sections 1 to 3 describe what exists. Sections
-4 to 7 are the design. Section 8 is the plan, and section 9 the glossary and references.
+4 to 7 are the design. Section 8 is the plan, and section 9 the glossary and references. The JavaScript API that sits
+on top of the design is a document of its own, `design-doc/02-one-query-grammar-for-every-domain-the-unified-javascript-api.md`
+(cited as **design-doc 02**); §5.5 here lists only what the v8 domain supplies to it.
+
+**Second revision.** After review, the design changed in six places: the core's snapshot seam (§3.5, §4.2, §4.3),
+references into files (§4.2, §4.4), tracks per IR and per compile (§4.2, D7), a variant as one run of one program
+(§5.1, D6), canonical function and site keys (§5.4, D8), and the query API, which moved to design-doc 02 (§5.5, §5.6,
+§6.4, D9). The plan gained a phase (§8.2): the core's query surface, built on LLVM before V8 arrives, so the phases
+are now five. The first revision is commit 7e7924c.
 
 Three kinds of statement appear, and they are kept apart:
 
@@ -111,7 +119,7 @@ decision, is the whole product.
 ### 1.2 Two shapes of evidence
 
 Everything trace-repl stores has one of two shapes. Naming them now makes the rest of the guide easier to follow,
-because the generic core proposed in §4 consists of exactly these two shapes.
+because the generic core proposed in §4 is built from these two shapes and from the site that ties them together.
 
 1. **An entity seen through ordered stages.** One function, printed after pass 0, pass 1, pass 2 and so on. The
    questions are about the differences between consecutive stages ("which pass removed the allocas") and about the
@@ -127,6 +135,11 @@ The same two shapes describe V8 and compiler-toolkit:
 | LLVM (today) | a function after each opt/llc pass | optimization remarks at source lines |
 | V8 (this ticket) | a function after each TurboFan phase | IC and map transitions, deopts, at bytecode offsets |
 | compiler-toolkit apps/js (later) | a function as ign → tjs → mid, then mid pass by pass | bailouts and refusals at ops |
+
+Both shapes meet at a **site**, a place in the program: a source line for LLVM, a bytecode offset for V8 and
+compiler-toolkit. A remark has a site; so does an IR instruction (its debug location) and a TurboFan node (the bytecode
+offset its origin leads back to, §2.7). Sites are how records of different kinds, runs and compilers are joined (§5.4,
+§6).
 
 ### 1.3 Why V8, and why now
 
@@ -920,7 +933,22 @@ q.run(kernel.timeline("middle", { follow: true }).measure(allocas).changes()
 ```
 
 `timeline(phase)`, `measure(metric)` and `changes()` are the stage-timeline operations of §1.2. They are tied to LLVM
-only because the metric (`q.ir…`) parses LLVM IR. That is the seam §4 cuts along.
+in two places, not one. A stage is an event of a dump stream, and its **state** is that dump parsed as LLVM IR in
+JavaScript: `StatePlan._snapshot` calls `irSnapshot` or `machineSnapshot` (`40-snapshots-states-metrics.js:108-140`),
+and only then does the metric count the parsed instructions. A TurboFan phase is neither a stream event nor LLVM text:
+it is an entry of a JSON file. So the seam §4 cuts along is the snapshot: what a stage is, how its contents are read,
+and what the things inside it are called.
+
+Two more facts about today's surface shape the API of design-doc 02:
+
+- The verbs and the machinery around them are already free of LLVM: lazy plans and `q.run`
+  (`10-plans-and-scopes.js:11-81`), row plans with `where`, `select`, `count` and `first`
+  (`20-rows-prints-timelines.js:5-63`), parameters with bindings (`60-compare-params-module.js:123-161`), fragments
+  (`70-fragments-and-sessions.js:60-93`), `q.explain` over the plan's DAG (`70-fragments-and-sessions.js:95-120`) and
+  strict proxies around a lambda's argument (`10-plans-and-scopes.js:314-324`).
+- The word `events` already names dumps: `a.events()`, `run.events(phase)`, and `fn.events(phase)` as another name for
+  `fn.timeline(phase)` (`30-archive-and-ir.js:62, 71, 95`). The records this guide calls events at sites need a rule
+  that keeps the two meanings apart (design-doc 02, §4.10).
 
 ### 3.6 Sessions, cells and jobs
 
@@ -970,58 +998,101 @@ The core knows the following and nothing about any compiler:
 
 - **Captures**: a directory, a manifest, variants, files with digests, streams with indexes, and verification before
   serving (today's `tracearchive` container).
-- **Stage timelines**: an entity (a function), an ordered list of stages, a snapshot per stage that a domain can
-  measure, and the changes between consecutive stages (today's `PassStep`, without LLVM's `FunctionStats`).
-- **Events at sites**: records with a kind, a site and attributes, which can be filtered and counted (today's
+- **Stages in tracks**: an entity (a function) seen through an ordered list of stages. A **track** is one such list in
+  one IR: LLVM's `middle` and `backend`; V8's `turbofan` (the sea-of-nodes phases), `turboshaft` and `codegen`, once
+  per TurboFan compile; compiler-toolkit's `ign`, `tjs` and `mid`. Changes are computed between consecutive stages of
+  one track only (D7).
+- **Snapshots and nodes**: what a stage contains. A snapshot is a list of **nodes**, each with an id, an operation, a
+  label, the ids of its inputs and a site. An LLVM instruction, a TurboFan node, a Turboshaft operation and a
+  compiler-toolkit op are all nodes. A metric is a function of a snapshot.
+- **Sites**: places in the program, each with a canonical key (§5.4). Nodes and events carry sites, and joins compare
+  their keys.
+- **Events at sites**: records with a kind, a type, a site and attributes, which can be filtered and counted (today's
   `Remark`, made general).
 - **Sessions, plans, results, repository access, statistics and plugins** (unchanged).
 
-*Proposed* Go shapes for the two generic models:
+*Proposed* shapes. They are the JSON records that cross the bridge, defined once in Go (`pkg/tracecore`) so that
+every domain that builds them in Go builds the same ones; the query library composes them in JavaScript (§4.3).
 
 ```go
-// Proposed: pkg/tracecore (or kept in tracearchive; see 4.5).
+// Proposed: pkg/tracecore.
 
-// A Stage is one snapshot of an entity: LLVM's function after a pass,
-// a TurboFan graph after a phase.
+// A Stage is one snapshot of a function: after an LLVM pass, after a TurboFan phase.
 type Stage struct {
     Domain   string         `json:"domain"`   // "llvm", "v8", "ctk"
     Variant  string         `json:"variant"`
-    Entity   string         `json:"entity"`   // function key (see 5.4)
-    Group    string         `json:"group"`    // LLVM phase "middle"; V8 compile "opt-0"
-    Ordinal  int            `json:"ordinal"`
+    Function string         `json:"function"` // function id (5.4)
+    Track    string         `json:"track"`    // "middle"; "turbofan", "turboshaft"; "mid"
+    Compile  int            `json:"compile"`  // V8 optimization id; -1 where none
+    Ordinal  int            `json:"ordinal"`  // in the stream, or the file's phases
     Name     string         `json:"name"`     // pass or phase name
     Changed  bool           `json:"changed"`
     Measures map[string]int `json:"measures"` // instructions, nodes, "op:Float64Mul", ...
-    Delta    map[string]int `json:"delta"`
+    Delta    map[string]int `json:"delta"`    // minus the previous stage of the track
     Ref      Ref            `json:"ref"`      // the verified bytes this stage cites
 }
 
-// A SiteEvent is one thing that happened at a place: a remark, an IC transition, a deopt.
-type SiteEvent struct {
-    Domain, Variant string
-    Kind   string            // "remark.missed", "ic.LoadIC", "map.Transition", "deopt"
-    Entity string            // function key, when known
-    Site   Site              // where it happened
-    Time   int64             // microseconds since start, when the domain has it
-    Attrs  map[string]string // the record's own fields
-    Ref    Ref
+// A Node is one element of a snapshot.
+type Node struct {
+    ID     string         `json:"id"`     // "%7" in LLVM, "77" in TurboFan
+    Op     string         `json:"op"`     // "alloca", "Float64Mul", "FloatBinop", "mul"
+    Label  string         `json:"label"`  // as the compiler printed it
+    Inputs []string       `json:"inputs"` // ids of the nodes it uses
+    Site   *Site          `json:"site"`   // nil when the domain cannot place it
+    Attrs  map[string]any `json:"attrs"`  // the compiler's own fields, unchanged
 }
+
+// A Site is a place in the program.
 type Site struct {
+    Key      string `json:"key"`      // canonical; what joins compare (5.4)
+    Function string `json:"function"` // function id
     Offset   int    `json:"offset"`   // bytecode offset, -1 if none
     Position int    `json:"position"` // script offset, -1 if none
+    File     string `json:"file,omitempty"`
     Line     int    `json:"line"`
     Column   int    `json:"column"`
-    File     string `json:"file,omitempty"`
+    Text     string `json:"text"`     // the instruction, or the source line
+}
+
+// An Event is one thing that happened at a place: a remark, an IC transition, a deopt.
+type Event struct {
+    Domain, Variant string
+    Kind     string         // "remark", "ic", "map", "feedback", "deopt", "tier", ...
+    Type     string         // "missed", "LoadIC", "Transition", "deopt-eager", ...
+    Function string         // function id, when known
+    Site     *Site          // where it happened, when known
+    Time     int64          // microseconds since start, when the domain has it
+    Attrs    map[string]any // the record's own fields
+    Ref      Ref
 }
 ```
 
-LLVM's `PassStep` maps onto `Stage` (the pass is `Name`; `FunctionStats` is flattened into `Measures`), and LLVM's
-`Remark` onto `SiteEvent` (Kind `remark.<kind>`, Site from its debug location). Nothing is lost: a domain keeps its own
-richer types and converts them for the generic queries.
+A `Ref` today names a byte range of a verified stream (§3.4). V8's stages live in files, the Turbolizer JSON, so `Ref`
+gains a second form:
+
+```go
+// Proposed addition to Ref (archive.go:29). A Ref has the stream
+// fields or the file fields, never both.
+File    string `json:"file,omitempty"`    // files{} key: "turbo/turbo-point-0.json"
+FileSHA string `json:"fileSHA,omitempty"` // the manifest's digest of that file
+Entry   int    `json:"entry,omitempty"`   // the phase's index in the file's "phases"
+```
+
+A session note (design-doc 02, §4.9) is not capture evidence and has neither form: it cites the session and cell that
+wrote it.
+
+LLVM's `PassStep` maps onto `Stage` (the pass is `Name`, `FunctionStats` is flattened into `Measures`), an LLVM
+instruction onto `Node` (its `!dbg` location is the site), and LLVM's `Remark` onto `Event` (kind `remark`, type
+`passed`, `missed` or `analysis`). Nothing is lost: a domain keeps its own richer types and converts them at the bridge
+or in its query files.
 
 ### 4.3 The domain interface
 
-*Proposed*:
+The interface has two halves (D5). The Go half captures, verifies, parses and bridges; it is small, because the
+composition happens in JavaScript. The JavaScript half tells the core's query library how to read one domain's
+stages, snapshots, sites and events; every verb of the API (design-doc 02) is written once, against it.
+
+*Proposed*, the Go half:
 
 ```go
 // Package tracedomain is the boundary between trace-repl's core
@@ -1032,8 +1103,8 @@ type Domain interface {
     // Name is the VariantManifest.Compiler value this domain reads: "llvm", "v8", "ctk".
     Name() string
 
-    // Capture runs the compiler on the inputs and writes one or more variants into dir:
-    // files, streams with indexes, the variant manifests. The core then writes
+    // Capture runs the compiler and writes one or more variants into dir: files,
+    // streams with indexes, the variant manifests. The core then writes or extends
     // manifest.json, reopens the capture and verifies it, as tracecapture.Capture's
     // tail does today (capture.go:369-388).
     Capture(ctx context.Context, opts CaptureOptions, dir string) (
@@ -1043,9 +1114,9 @@ type Domain interface {
     // verifies each stream's index against its bytes with them, as Verify does today.
     Dialects() map[string]Dialect
 
-    // Open parses one variant's files after the core has verified them. The result is
-    // shared, read-only, by every session.
-    Open(a *tracearchive.Archive, variant string) (VariantData, error)
+    // Open parses every variant of this domain in the capture, once, after the core
+    // has verified them. The result is shared, read-only, by every session.
+    Open(a *tracearchive.Archive, variants []string) (Data, error)
 }
 
 type Dialect interface {
@@ -1053,20 +1124,44 @@ type Dialect interface {
     Pass(entry IndexEntry) (pass string, omitted bool, err error)   // today's parsePass
 }
 
-type VariantData interface {
-    Entities() []string                                      // function keys
-    Timeline(entity, group string) ([]tracecore.Stage, error)
-    Events(filter EventFilter) ([]tracecore.SiteEvent, error)
-    // Bridge returns the domain's bridge methods for one session; QueryFiles its query
-    // library, which the core appends after its own, in one scope (4.5).
+type Data interface {
+    // Bridge returns this domain's bridge methods for one session VM, over all of
+    // its variants; QueryFiles its query library, appended after the core's (4.5).
     Bridge(vm *goja.Runtime, copyJSON func(any, error) goja.Value) map[string]any
     QueryFiles() fs.FS
 }
 ```
 
-`CaptureOptions` holds the inputs, the output and the common settings (name, title, jobs, keep, force) plus a
+*Proposed*, the JavaScript half: a domain's query files register the domain with the core.
+
+```js
+core.domain({
+  name: "v8",
+  tracks: ["turbofan", "turboshaft", "codegen"],
+  events: ["tier", "compile", "ic", "map", "feedback", "deopt"],
+  functions(variant, spec) {},          // [{id, name, ...}]: v.functions()
+  stages(variant, fn, track, opts) {},  // [Stage]: fn.stages(track)
+  snapshot(stage) {},                   // {status, nodes: [Node], text}: stage.nodes()
+  sites(variant, fn) {},                // [Site]: fn.sites()
+  events(variant, fn, kind, spec) {},   // [Event]; fn null for v.events(kind)
+  fragments: [],                        // shorthands (design-doc 02, 4.6)
+  docs: {},                             // doc registry entries (design-doc 02, 4.7)
+})
+```
+
+For LLVM, `stages` is today's timeline, `snapshot` maps `irSnapshot` and `machineSnapshot` to nodes, and `events`
+reads remarks, all in JavaScript as today. For V8, each method calls the domain's bridge, and Go has done the parsing
+at `Open`. The registration also keeps the two meanings of `events` apart (§3.5): a domain may not give a track and an
+event kind the same name.
+
+The Go half returns one `Data` for all of a domain's variants, not one per variant, because the bridge and the query
+files are installed once per session. With one object per variant, a capture with two V8 runs would install the v8
+library twice.
+
+`CaptureOptions` holds the inputs, the output and the common settings (name, title, jobs, keep, force, into) plus a
 domain-specific value. The CLI keeps one `capture` command: the input's extension chooses the domain (`.c`, `.cc`,
 `.ll`, `.bc` → `llvm`; `.js`, `.cjs`, `.mjs` → `v8`), and `--domain` overrides the choice (decision D4, §4.7).
+`--into DIR` adds the new variants to an existing capture (§4.4, D6).
 
 ### 4.4 The manifest stays `trace-repl-capture/v1`
 
@@ -1083,6 +1178,18 @@ Files map[string]FileSpec `json:"files,omitempty"`
 
 An optional field keeps every existing capture readable without a format bump and without a compatibility path: an
 LLVM capture simply has no `files`.
+
+A file must be verified before a session can cite it, as a stream is. Today `Verify` inflates streams only
+(`archive.go:461-468`); modules and profiles are checked when first read (`readGzipChecked`, `profiles.go:153-175`).
+`Verify` gains a pass over `files` that checks each file's length and SHA-256 with that same reader, so that every
+`Ref` of the file form (§4.2) cites checked bytes.
+
+**Several programs and domains in one capture.** `VariantManifest.Inputs` is already per variant, so one capture can
+hold runs of different programs and of different compilers: a v8 run of mandel, a v8 run of the probe, a ctk run of
+mandel. `capture --into DIR` adds variants to an existing capture: the core merges the new variant manifests into
+`manifest.json`, refuses a variant name that exists, and verifies the whole capture again (D6). Two checks of
+`openCapture` assume LLVM today, an initial module and at least one stream per variant, and a dialect from a fixed list
+(`archive.go:229-249`); phase 1 makes both the domain's to state.
 
 ### 4.5 What moves where
 
@@ -1104,6 +1211,10 @@ becomes the core's files followed by the files of each domain present in the cap
 scope, in file-name order. A domain's files keep numbers that sit after the core's (the LLVM IR parser stays `30-…`).
 No name and no behaviour changes; files only move between embed directories. A cleaner extension API, such as a core
 object the domain library receives, can come later, once two domains show what it must contain.
+
+That API is the next phase (§8.2): the core's files gain `core.domain` (§4.3) and the query surface of design-doc 02,
+the llvm domain's files register the domain, and today's LLVM names become the domain's `llvm.v1` fragment, still
+answering exactly as before.
 
 ### 4.6 How LLVM behaviour is kept, and checked
 
@@ -1131,10 +1242,41 @@ it, so no capture needs converting. Status: proposed.
 
 **D3. One query scope, with domain files appended.** Alternative: a formal extension API now. Decision: concatenate.
 Rationale: no behaviour change in phase 1, and the API is better designed from two real domains than from one.
-Status: proposed.
+Status: proposed. Follow-up: the extension API D3 deferred is `core.domain` (§4.3) with the fragments of design-doc 02,
+designed with LLVM and V8 both in view; it arrives in phase 2.
 
 **D4. `capture` dispatches by input type; `--domain` overrides.** Alternative: a separate `trace-repl capture-js`.
-Rationale: one command with one set of common flags (`-o`, `--name`, `--title`, `--jobs`, `--keep`, `--force`). Status:
+Rationale: one command with one set of common flags (`-o`, `--name`, `--title`, `--jobs`, `--keep`, `--force`,
+`--into`). Status: proposed.
+
+**D5. The Go domain interface is thin; the generic contract is in JavaScript.** Context: the first revision put
+`Timeline` and `Events`, returning generic types, on a Go interface, but nothing in phase 1 read them, and LLVM's
+snapshots are parsed in JavaScript. Alternatives: a Go interface with every generic method; moving LLVM's IR parser to
+Go. Decision: Go captures, verifies, parses and bridges; `core.domain` is the contract the query verbs are written
+against; the record shapes are defined once in Go for the domains that build them there (§4.2, §4.3). Rationale: the
+composition (plans, joins, metrics) already lives in JavaScript, and moving LLVM's parser would change behaviour.
+Status: proposed.
+
+**D6. A variant is one run: one program under one set of flags.** Alternatives: one capture per program; a variant as
+a flag set over a fixed program. Decision: each variant records its own inputs, as `VariantManifest.Inputs` already
+allows, and `capture --into` adds variants to a capture (§4.4). Rationale: comparisons and joins (§6) need their runs
+in one session, and the format needs no change. Status: proposed.
+
+**D7. Stages are grouped into tracks, one per IR and per compile.** Alternative: one timeline per compile holding all
+52 entries. Decision: V8's `turbofan`, `turboshaft` and `codegen` are separate tracks of each compile, and a query
+reads the last compile unless it names one. Rationale: TurboFan's graph and Turboshaft name operations differently
+(`Float64Mul` against `FloatBinop`), so a change computed across the switch would be noise; `codegen` holds the
+text-only entries. Status: proposed.
+
+**D8. Joins compare canonical site keys.** Alternative: a join rule per pair of domains (`FunctionKey` between V8
+runs, name and digest with compiler-toolkit). Decision: a site key is built from a function id that V8 and
+compiler-toolkit compute alike, or for LLVM from the input file's digest, line and column (§5.4). Rationale: one rule
+for every join, and a key that cannot pair two different instructions. Status: proposed.
+
+**D9. One query grammar for every domain** (design-doc 02). Alternative: a V8 API beside the LLVM one, as the first
+revision's §5.5 proposed (`ics()`, `phases()`, `graph()`, `origin()`, `survivors()`). Decision: four nouns (stage,
+node, site, event) under today's plan verbs, with joins, fragments for domain shorthands and docs on every construct.
+Rationale: the surface does not grow with each domain, and what one domain records composes with another's. Status:
 proposed.
 
 ---
@@ -1143,11 +1285,12 @@ proposed.
 
 ### 5.1 What a V8 capture is
 
-A V8 capture records one JavaScript program run under node 22.23.5 one or more times. A **variant** is one run with one
-set of V8 flags: `full` (the default tiers), `sparkplug` (`--max-opt=1`), `no-turboshaft`, or a run with
-`--max-inlined-bytecode-size=0` to see `run` without `point` inlined. The input is the exact program text that ran. For
-compiler-toolkit's benchmarks that is the file with its `const N = <n>;` prelude, so the capture records the text and
-its SHA-256, not only the path.
+A V8 capture records JavaScript programs run under node 22.23.5. A **variant** is one run: one program under one set
+of V8 flags (D6). For mandel: `full` (the default tiers), `sparkplug` (`--max-opt=1`), `no-turboshaft`, or a run with
+`--max-inlined-bytecode-size=0` to see `run` without `point` inlined. The probe can be another variant of the same
+capture, and this guide's examples assume one capture holding `full` (mandel) and `probe`. A variant's input is the
+exact program text that ran. For compiler-toolkit's benchmarks that is the file with its `const N = <n>;` prelude, so
+the variant records the text and its SHA-256, not only the path.
 
 The v8 domain refuses any other V8 version, as compiler-toolkit's capture does (`capture.ts`, `checkVersion`): the
 bytecode, the log formats and the phase names are those of 12.4.254.21. It finds node as compiler-toolkit does
@@ -1176,6 +1319,9 @@ bytecode, the log formats and the phase names are those of 12.4.254.21. It finds
    modules {"initial": program.js}, streams {bytecode, trace, log},
    files {turbo/..., program.out}
 ```
+
+With `--into DIR`, the same steps write into an existing capture, and the core merges the manifests and verifies the
+capture again (§4.4).
 
 **Why a driver.** The program's `console.log` and V8's traces share stdout: mandel's checksum, `3854354`, is line 8029
 of the capture's 573 KB of stdout. compiler-toolkit solved this in `apps/js/src/driver.cjs`: the driver reads the
@@ -1226,6 +1372,7 @@ type FunctionKey struct {
 }
 
 type Function struct {
+    ID       string          // function id (5.4): name, bytecode digest, rank
     Key      FunctionKey
     SFI      uint64          // SharedFunctionInfo address in this run (untagged)
     Bytecode *BytecodeArray  // from the listing, joined by SFI (+1, tagged)
@@ -1253,7 +1400,8 @@ type Compile struct {
     File     string          // files{} key of the Turbolizer JSON
     Code     *Code           // the TurboFan code object it produced
     Feedback *FeedbackVector // the feedback-vector record logged with that code
-    Phases   []PhaseSummary  // computed once in Go: name, type, node count, opcode counts
+    Tracks   map[string][]tracecore.Stage // "turbofan", "turboshaft", "codegen" (D7):
+                                          // names, node counts, opcode counts, once
 }
 
 type FeedbackVector struct {
@@ -1341,149 +1489,156 @@ The keys, from the most local to the most global:
 | SFI address | one run | code-creation, listing header (tagged, +1), file name of anonymous compiles |
 | script id | one run | code-source-info, function events, script-source |
 | script SHA-256 + start/end | all runs | script-source text; function events; turbo `function` |
-| function name + bytecode digest | all runs, and compiler-toolkit | the listing, on both sides |
+| function id: name + bytecode digest | all runs, and compiler-toolkit | the listing, on both sides |
+| site key: function id + offset | all runs, and compiler-toolkit | every node and event that has a site |
 
 Addresses and ids mean something only inside one run, so `Open` resolves them into `Function` pointers and offsets, and
-the query API never offers a bare address as a key. Across variants and across domains, functions are matched by
-`FunctionKey`. With compiler-toolkit, whose listing has no start and end, they are matched by name and by the SHA-256 of
-the bytecode's bytes (§6.2).
+the query API never offers a bare address as a key across runs (design-doc 02, §4.3: such fields are marked run-local).
 
-### 5.5 The query API
+**Canonical keys.** Records are joined across runs and across tools by two keys built only from what both V8 and
+compiler-toolkit can compute (D8):
 
-*Proposed* JavaScript API, installed when the capture has a `v8` variant. It extends the existing objects: `a` is the
-archive and `a.variant(name)` a run. Example values were computed from the real captures by the prototype scripts named
-beside them; the methods themselves do not exist yet.
+- The **function id**: the function's name, then `#` and the first 12 hex digits of the SHA-256 of its bytecode bytes
+  as the listing prints them, then, only when the same name and digest occur more than once in a program, `.` and the
+  rank in the listing's order. For example `point#3f9a…` (an illustrative digest), and `#c01d…` for a function without
+  a name. compiler-toolkit's listing is V8's listing (§5.2 checked that the bytecode is identical), so both sides
+  compute the same id; compiler-toolkit's own ids (`f0`, `point#2`, `program.ts:209-210`) are not used for joining.
+- The **site key**: the function id, `@`, and the bytecode offset: `point#3f9a…@37`. For LLVM, the first 12 hex digits
+  of the input file's SHA-256, then `:line:column` of the debug location.
 
-**Runs and functions**
+A key that contains the bytecode digest cannot pair two different instructions: two functions with the same name and
+different code get different ids. `FunctionKey` (script digest and extent) remains how the v8 domain matches a
+function across its own runs of one script, and how it tells functions without names apart while parsing.
+
+### 5.5 What the v8 domain supplies to the query API
+
+The query API is the grammar of design-doc 02: four nouns (stages, nodes, sites, events) under the plan verbs that
+exist today, with joins, parameters, fragments and docs. A domain supplies tracks, event kinds, the fields of its nodes
+and sites, a fragment of shorthands and doc entries, and registers them with `core.domain` (§4.3). This section lists
+the v8 domain's; design-doc 02 §3 shows them in use. Example values were computed from the real captures by the
+prototype scripts named beside them; the methods themselves do not exist yet.
+
+**Tracks.** Each TurboFan compile of a function has three tracks (D7). `fn.stages("turbofan")` reads the last compile;
+`fn.stages("turbofan", {compile: 0})` names one by its optimization id. A stage's `ordinal` is its index in the file's
+`phases`, which is also the `Entry` of its `Ref` (§4.2).
+
+| track | stages | nodes |
+| --- | --- | --- |
+| `turbofan` | the 11 `graph` phases, `V8.TFBytecodeGraphBuilder` to `V8.TFEarlyOptimization` | graph nodes: `op` is the opcode, `inputs` the edge sources (edge types in `attrs`), the site from the origin chain (§2.7) |
+| `turboshaft` | the 7 `turboshaft_graph` phases | operations: `op` is the `title`, `attrs.block` the block; the site through the graph node their origin names |
+| `codegen` | `schedule`, the 3 `sequence`s, `instructions`, `disassembly` | none: text only; `nodes()` answers `{status: "unsupported", reason: "textStage"}` |
+
+The 28 `turboshaft_custom_data` entries are attributes of the Turboshaft stage they describe (§8.6).
+
+**Sites.** A V8 function's sites are its bytecode instructions; there is no bytecode track, because the bytecode has
+one form.
+
+| field | from |
+| --- | --- |
+| `key`, `function` | the canonical keys of §5.4 |
+| `offset`, `text` | the listing: `@ 37`, `Mul r0, [7]` |
+| `position`, `line`, `column` | the source position table (§2.6), and the script's text; -1 for an instruction without a position |
+| `slot` (v8 only) | the feedback-slot operand, or -1 |
+| `feedback` (v8 only) | that slot's state in the vector logged with the last compile (§2.3) |
+
+**Event kinds.** Without the flag that produces a kind, its events answer `{status: "unavailable", reason:
+"missingLogIC"}` (one reason per flag) rather than an empty list, as `remarks` does today for a capture without remarks
+(`65-passes-remarks-capture.js:32-38`).
+
+| kind | type | fields beyond kind, type, site, time | record | flag |
+| --- | --- | --- | --- | --- |
+| `tier` | `interpreter`, `baseline`, `turbofan`, `first-execution`, ... | `ms`, `compile` | function events (§2.6) | `--log-function-events` |
+| `compile` | `mark`, `compile`, `completed` | `compile`, `osr` | the trace stream (§5.2) | `--trace-opt-verbose` |
+| `ic` | `LoadIC`, `StoreIC`, `KeyedLoadIC`, ... | `from`, `to`, `map`, `key`, `modifier`, `slowReason` | IC records (§2.4) | `--log-ic` |
+| `map` | `Transition`, ... | `from`, `to`, `reason`, `name` | map records (§2.5) | `--log-maps` |
+| `feedback` | the slot kind: `BinaryOp`, `CompareOp`, `LoadProperty`, ... | `compile`, `slot`, `state`, `maps`, `invocations` | feedback-vector (§2.3) | `--log-feedback-vector` |
+| `deopt` | `deopt-eager`, `deopt-lazy`, `deopt-soft`, `dependency-change` | `compile`, `reason`, `scriptOffset`, `feedbackAtCompile` | bailout and code-deopt (§2.8) | `--trace-deopt-verbose`, `--log-deopt` |
+
+Map addresses and optimization ids are run-local fields: a join on them across variants is refused (design-doc 02,
+§4.3).
+
+**Shorthands.** The `v8.v1` fragment. Each member is one expression of the grammar, or an eager listing the domain
+reads from its bridge:
 
 ```js
-const v = a.variant("full")
-v.scripts()      // [{id: 78, name: ".../mandel-900.js", sha256: "f00289a0…", bytes: 634}]
-v.functions()    // the program's functions; other scripts' with {all: true}
-// [{name: "point", start: 204, end: 404, tiers: ["interpreter", "baseline", "turbofan"],
-//   compiles: 1, deopts: 0},
-//  {name: "run", start: 417, end: 612, tiers: ["interpreter", "turbofan"],
-//   compiles: 1, deopts: 0}, ...]
-const point = v.function("point")  // v.function({start: 204}) if a name is ambiguous
+q.fragment("v8.v1")
+  .on("v8.function", {
+    ics:      (fn, spec) => fn.events("ic").where(spec || {}),
+    deopts:   fn => fn.events("deopt"),
+    history:  fn => fn.events("tier"),
+    feedback: (fn, spec) => fn.events("feedback", spec),  // last compile by default
+    compiles: fn => compilesOf(fn),       // eager: [{compile, osr, file, tracks}]
+  })
+  .on("v8.variant", {
+    scripts:  v => scriptsOf(v),          // eager: [{id, name, sha256, bytes}]
+  })
 ```
 
-**Bytecode**, from the listing
+Events of kind `feedback` come from the vector logged with the last compile unless the spec names one (`{compile: 0}`).
+
+**Examples**, in the grammar:
 
 ```js
-point.bytecode().filter(i => i.offset >= 13 && i.offset <= 18)
-// [{offset: 13, text: "Ldar r0", bytes: "0b f9", position: null},
-//  {offset: 15, text: "Mul r0, [2]", bytes: "3d f9 02", position: 278, slot: 2},
-//  {offset: 18, text: "Star4", bytes: "c5", position: null}]
-```
-
-**Tier history**: function events, code objects and deopts, in time order
-
-```js
-point.history()
-// [{time: 485809, event: "interpreter", ms: 0.489},
-//  {time: 485812, event: "first-execution"},
-//  {time: 485890, event: "baseline", ms: 0.063},
-//  {time: 495091, event: "turbofan", ms: 8.408, optId: 0}]
-```
-
-**Feedback**: the vector logged with a compile; the last compile's by default
-
-```js
-point.feedback()       // [{slot, kind, state, maps, text}]
-point.feedback().filter(s => s.state !== "BinaryOp:Number")
-// [{slot: 0, kind: "CompareOp", state: "CompareOp:SignedSmall"},
-//  {slot: 4, kind: "CompareOp", state: "CompareOp:Number"},
-//  {slot: 12, kind: "BinaryOp", state: "BinaryOp:SignedSmall"},
-//  {slot: 13, kind: "JumpLoop", state: "JumpLoop"}]
-point.slot(7)
-// {slot: 7, kind: "BinaryOp", state: "BinaryOp:Number",
-//  instructions: [{offset: 37, text: "Mul r0, [7]"}]}
-```
-
-**Inline caches and maps**, joined by pc (§2.4)
-
-```js
+const point = a.variant("full").function("point")
+q.run(point.sites().where(s => s.offset >= 13 && s.offset <= 18))
+// [{offset: 13, text: "Ldar r0", slot: -1, position: -1, …},
+//  {offset: 15, text: "Mul r0, [2]", slot: 2, position: 278, …},
+//  {offset: 18, text: "Star4", slot: -1, position: -1, …}]
+q.run(point.events("feedback").where(f => f.state !== "BinaryOp:Number")
+        .select("slot", "state"))
+// [{slot: 0, state: "CompareOp:SignedSmall"}, {slot: 4, state: "CompareOp:Number"},
+//  {slot: 12, state: "BinaryOp:SignedSmall"}, {slot: 13, state: "JumpLoop"}]
+q.run(point.stages("turbofan").measure(q.count(q.nodes({op: "Float64Mul"}))).changes())
+// V8.TFSimplifiedLowering +4, V8.TFEarlyOptimization -1   (scripts/02-turbo-phases.py)
+q.run(point.stages("turbofan").at("V8.TFLoadElimination")
+        .nodes({op: "NumberMultiply"}).select("id", "site.offset"))
+// 77 @21, 79 @37, 73 @61, 74 @67; no node for 15 or 43   (scripts/05-origin-chains.py)
+q.run(point.stages("turbofan").at("V8.TFEarlyOptimization").node(77).trace())
+// Float64Mul #77 (TypedOptimization in V8.TFTypedLowering)
+//   <- #38 SpeculativeNumberMultiply[Number] <- bytecode 21 "Mul r1, [3]",
+//   slot 3, BinaryOp:Number                               (scripts/05-origin-chains.py)
 const pt = a.variant("probe").function("pt")
-pt.ics()                                                    // (scripts/03-ic-join.py)
-// [{type: "LoadIC", offset: 0, slot: 1, text: "GetNamedProperty a0, [0], [1]",
-//   line: 2, column: 27, from: "0", to: "1", map: "0x3041e6c92c89", key: "x"},
-//  {type: "LoadIC", offset: 5, slot: 3, ..., key: "y"}]
-pt.ics({to: "N"})                  // megamorphic transitions only
-a.variant("probe").maps({name: "y"})   // transitions that added y, with their sites
-a.variant("probe").map("0x3041e6c92c89").details()   // the map-details record
+q.run(pt.ics().select("type", "site.offset", "site.slot", "from", "to", "key"))
+// LoadIC @0 slot 1 0→1 x; LoadIC @5 slot 3 0→1 y         (scripts/03-ic-join.py)
 ```
 
-**TurboFan phases**: a stage timeline per compile
-
-```js
-point.compiles()
-// [{optId: 0, osr: false, phases: 52, file: "turbo/turbo-point-0.json"}]
-point.phases()     // the last compile's graph and Turboshaft phases, like fn.passes()
-// [{index: 0, name: "V8.TFBytecodeGraphBuilder", type: "graph", nodes: 60,
-//   delta: {"op:SpeculativeNumberMultiply": 6, ...}}, ...,
-//  {index: 6, name: "V8.TFLoadElimination", type: "graph", nodes: 60,
-//   delta: {"op:NumberMultiply": -8, ...}}, ...]           (scripts/02-turbo-phases.py)
-point.graph("V8.TFSimplifiedLowering").nodes({opcode: /^Float64/})
-point.origin(77, "V8.TFEarlyOptimization")        // (scripts/05-origin-chains.py)
-// [{node: 77, opcode: "Float64Mul", reducer: "TypedOptimization",
-//   phase: "V8.TFTypedLowering"},
-//  {node: 38, opcode: "SpeculativeNumberMultiply",
-//   label: "SpeculativeNumberMultiply[Number]"},
-//  {bytecode: 21, text: "Mul r1, [3]", slot: 3, feedback: "BinaryOp:Number"}]
-point.survivors("V8.TFLoadElimination", {opcode: "NumberMultiply"})
-// {21: [77], 37: [79], 61: [73], 67: [74]}   offsets 15 and 43 have no survivor
-```
-
-The same timeline works with the existing plan engine, through a V8 metric:
-
-```js
-q.run(point.timeline().measure(q.v8.opcode("Float64Mul")).changes())
-// rows where the count changed: V8.TFSimplifiedLowering +4, V8.TFEarlyOptimization -1
-```
-
-**Deopts**
-
-```js
-a.variant("probe").function("add").deopts()
-// [{optId: 0, kind: "deopt-eager", reason: "not a Smi", offset: 2, text: "Add a0, [0]",
-//   slot: 0, feedbackAtCompile: "BinaryOp:SignedSmall", location: "probe.js:1:31"},
-//  {optId: 3, kind: "deopt-eager", reason: "not a Number or Oddball", offset: 2,
-//   slot: 0, feedbackAtCompile: "BinaryOp:Number", ...}]
-```
-
-**Help and absence.** `v.help()` lists the methods and the flags each one needs. A variant captured without a flag
-answers with the session's existing statuses, `{status: "unavailable", reason: "missingLogIC"}`, rather than an empty
-list, as `remarks` already does for a capture without remarks (`65-passes-remarks-capture.js:32-38`).
+**Help and absence.** `point.doc()` and `q.help(point)` list the tracks, kinds and members, and for each kind the flag
+it needs; `doc().unavailable` names the kinds this variant was captured without (design-doc 02, §4.7).
 
 ### 5.6 Worked queries
 
 Each question below is one a reader of this guide could otherwise answer only by opening five files by hand. The answers
-are the observed ones of §2.
+are the observed ones of §2; design-doc 02 §3 has the same queries with their full output.
 
-1. *Does mandel's hot loop allocate?*
-   `a.variant("full").function("run").graph("V8.TFEarlyOptimization").nodes({opcode: /Allocate|Call/})` returns five
-   `Call` nodes, all to `StackGuardWithGap` or `HandleNoHeapWritesInterrupts`, and no `Allocate`. With `run.compiles()`
-   (one OSR compile) and `run.deopts()` (none), the loop runs without allocating, in TurboFan code.
-2. *Which multiplies survive, and where did the others go?* `point.survivors(…)` and `point.origin(…)`: six speculative
-   multiplies, four after LoadElimination, and at the end three `Float64Mul` and one `Float64Add`.
-3. *What did TurboFan know about the `zr * zr` at offset 37?* `point.slot(7)`: `BinaryOp:Number`; in the graph,
-   `SpeculativeNumberMultiply[Number]` from bytecode 37.
-4. *Why did `add` deoptimize twice?* `add.deopts()` with `feedbackAtCompile`: compiled on SignedSmall feedback, then on
-   Number feedback; the first code failed when `s` left the Smi range, the second when strings arrived.
-5. *Where did `pt`'s loads become monomorphic, on which map, and is it the map the literal made?* `pt.ics()` and
-   `maps({name: "y"})`: both loads went from `0` to `1` on `0x3041e6c92c89`, the target of the literal's `y`
-   transition.
+1. *Does mandel's hot loop allocate?* `run.stages("turbofan").measure(q.count(q.nodes({op: "Allocate"})))` is 0 in
+   every phase, and `run.stages("turbofan").last().nodes({op: "Call"})` returns five `Call` nodes, all to
+   `StackGuardWithGap` or `HandleNoHeapWritesInterrupts`. With `run.compiles()` (one OSR compile) and
+   `run.events("deopt")` (none), the loop runs without allocating, in TurboFan code.
+2. *Which multiplies survive, and where did the others go?* Measured over `point.stages("turbofan")`: six
+   `SpeculativeNumberMultiply` after the graph builder; at `V8.TFLoadElimination`, `nodes({op: "NumberMultiply"})`
+   has sites 21, 37, 61 and 67, and none at 15 or 43; at the end, three `Float64Mul` and, from offset 61, one
+   `Float64Add`.
+3. *What did TurboFan know about the `zr * zr` at offset 37?* `point.site(37)`: `Mul r0, [7]`, slot 7,
+   `BinaryOp:Number`; `point.stages("turbofan").first().nodes({site: 37})`: a `SpeculativeNumberMultiply[Number]`.
+4. *Why did `add` deoptimize twice?* `add.events("deopt").select("compile", "reason", "feedbackAtCompile")`: compiled on
+   SignedSmall feedback, then on Number feedback; the first code failed when `s` left the Smi range, the second when
+   strings arrived.
+5. *Where did `pt`'s loads become monomorphic, on which map, and is it the map the literal made?* A join:
+   `pt.events("ic").join(probe.events("map").where({type: "Transition"}), {on: {left: "map", right: "to"}, as:
+   "madeBy"})`. Both loads went from `0` to `1` on `0x3041e6c92c89`, and that map's `madeBy` is the transition that
+   added `y` to the literal.
 
 ### 5.7 Size, time and limits
 
 A variant costs about 20 MB raw, mostly v8.log, a few MB gzipped, and well under a second of node time for these two
 programs (§2.9). Decoding a 1.5 MB Turbolizer file in Go at `Open` is far inside a cell's deadline; the phase summaries
-are computed once and shared, as LLVM's `FunctionTimeline` is. The largest risk is a long program with many TurboFan
-compiles of node's own code. The filter flag and the per-script index of the log bound it.
+are computed once and shared, as LLVM's `FunctionTimeline` is. A stage's nodes cross the bridge only when a query
+reads them, one phase at a time. The largest risk is a long program with many TurboFan compiles of node's own code. The
+filter flag and the per-script index of the log bound it.
 
 ---
 
-## 6. Joins with compiler-toolkit: the `ctk` domain (phase 3)
+## 6. Joins with compiler-toolkit: the `ctk` domain (phase 4)
 
 ### 6.1 What compiler-toolkit records today
 
@@ -1510,10 +1665,10 @@ From a compiler-toolkit op to V8's data:
    -- offset 37 = origin.bytecodePosition -->  TurboFan node #50 -> #79 Float64Mul
 ```
 
-Functions are matched by name and bytecode digest because compiler-toolkit's listing has no start and end positions.
-The bytecode is identical on both sides when the program text is identical (§5.2, observed for `point`, `run` and
-`pt`). The program text is the anchor: both captures record its SHA-256, and a join refuses two captures of different
-texts.
+Functions are matched by the function id of §5.4, name and bytecode digest, because compiler-toolkit's listing has no
+start and end positions. The bytecode is identical on both sides when the program text is identical (§5.2, observed
+for `point`, `run` and `pt`). Both sides record the program's SHA-256, and a join reports whether the two are equal,
+but does not need them to be: the digest in every site key already keeps different instructions apart (D8).
 
 ### 6.3 What compiler-toolkit should emit
 
@@ -1546,30 +1701,42 @@ compiler-toolkit change and belongs to a compiler-toolkit ticket, with its own g
 
 The op names are real: `mul` in ign, `generic_binary` in tjs, and in mid the call of the rtq builtin `GenericMultiply`
 (`lower.ts:239`, `runtime/generic.rtq:166`). The ids and the exact shape are illustrative. The `ctk` domain reads the
-file as a variant with `compiler: "ctk"`, one stage timeline per function, and events for refusals and bailouts.
+file as a variant with `compiler: "ctk"`: per function the tracks `ign`, `tjs` and `mid`, one per IR (D7); each op a
+node whose site comes from its `loc` and the function id of §5.4 (which is why the file records `bytecodeSHA256`); and
+events of kinds `refused` and `bailout`.
 
 ### 6.4 Joined queries
 
-*Proposed*:
+*Proposed*, in the grammar of design-doc 02, where a join nests: each left row receives the array of right rows that
+share its key, here its site key (§5.4).
 
 ```js
-const js = a.variant("full"), ours = a.variant("ctk")
-// For each op of point with a feedback slot: V8's feedback, TurboFan's outcome,
-// and ours at mid.
-a.join(js.function("point"), ours.function("point")).ops()
-// [{offset: 15, op: "mul", slot: 2, feedback: "BinaryOp:Number",
-//   turbofan: "merged with offset 37", ours: "call GenericMultiply"},
-//  {offset: 21, op: "mul", slot: 3, feedback: "BinaryOp:Number",
-//   turbofan: "Float64Mul #77", ours: "call GenericMultiply"}, ...]
+const point = a.variant("full").function("point")
+const ours = a.variant("ctk").function("point")
+// For each instruction of point with a feedback slot: V8's feedback,
+// TurboFan's float operations from it, and ours at the end of mid.
+const worklist = point.sites().where(s => s.slot >= 0)
+  .join(point.stages("turbofan").last().nodes({op: /^Float64/}),
+        {on: "site", as: "turbofan"})
+  .join(ours.stages("mid").last().nodes(), {on: "site", as: "ours"})
+  .select(s => ({offset: s.offset, text: s.text, feedback: s.feedback,
+                 turbofan: s.turbofan.map(n => n.op + " #" + n.id),
+                 ours: s.ours.map(n => n.label)}))
+q.run(worklist)
+// [{offset: 15, text: "Mul r0, [2]", feedback: "BinaryOp:Number",
+//   turbofan: [], ours: ["call GenericMultiply"]},
+//  {offset: 21, text: "Mul r1, [3]", feedback: "BinaryOp:Number",
+//   turbofan: ["Float64Mul #77"], ours: ["call GenericMultiply"]}, ...]
 ```
 
 That table is the work list of apps/js's speculation steps. Every row where V8 had `Number` feedback and produced a
-machine float operation, while ours calls a generic builtin, is a candidate for a speculated double operation. Every row
-where TurboFan merged two operations is a common subexpression that ours computes twice.
+machine float operation, while ours calls a generic builtin, is a candidate for a speculated double operation. Every
+row where TurboFan kept no operation of its own (offsets 15 and 43) is, on the reading of §2.7, a common subexpression
+that ours computes twice.
 
 ---
 
-## 7. Phase 4: d8 from source, only if phase 2 shows gaps
+## 7. Phase 5: d8 from source, only if phase 3 shows gaps
 
 ### 7.1 What node's build lacks
 
@@ -1591,7 +1758,7 @@ that; JSON would only make the parser simpler. The patch is now warranted only b
 
 - Build `d8`, V8's shell, at exactly 12.4.254.21, the version node 22.23.5 contains, with `v8_enable_maglev=true` and
   object printing on. Node's V8 carries node's own patches (`-node.57`). A d8 built from upstream at that tag should
-  print the same bytecode for the same source; phase 4 must check that with the method of
+  print the same bytecode for the same source; phase 5 must check that with the method of
   `scripts/04-ctk-bytecode-join.sh` before trusting any join.
 - The source must be vetted, pinned, and downloaded by one script that checks sha256 sums, as the repositories' rules
   for third-party sources require. **Open:** whether node's own source tarball (its `deps/v8`, the release apps/js pins
@@ -1603,23 +1770,24 @@ that; JSON would only make the parser simpler. The patch is now warranted only b
 
 ### 7.3 When
 
-After phase 2, and only if the questions apps/js's speculation work asks cannot be answered from TurboFan's graphs and
+After phase 3, and only if the questions apps/js's speculation work asks cannot be answered from TurboFan's graphs and
 the logged feedback.
 
 ---
 
 ## 8. Implementation plan
 
-Each phase ends with its own validation. Phases 1 and 2 are trace-repl work; phase 3 has a compiler-toolkit part.
+Each phase ends with its own validation. Phases 1 to 3 are trace-repl work; phase 4 has a compiler-toolkit part.
 
 ### 8.1 Phase 1: split the core from the LLVM domain, with no behaviour change
 
 Tasks:
 
 1. Record the baseline: run `examples/capture/run-all.sh` and keep its outputs; run `GOWORK=off go test ./...`.
-2. Add `pkg/tracedomain` with `Domain`, `Dialect` and `VariantData` (§4.3), and a registry that the CLI fills.
+2. Add `pkg/tracedomain` with `Domain`, `Dialect` and `Data` (§4.3), and a registry that the CLI fills.
 3. Make `tracearchive` independent of dialects: `openStream`, `parsePass` and `HeaderOf` (`archive.go:319-526`) take a
-   `Dialect` from the registry; the `generic` dialect stays in the core.
+   `Dialect` from the registry; the `generic` dialect stays in the core. Make the variant checks of `openCapture` (an
+   initial module, at least one stream, a known dialect; `archive.go:229-249`) the domain's to state.
 4. Move `tracecapture`, `summary.go`, `renames.go` and `remarks.go` into the `llvm` domain's package (its name settled
    in review). Move the capture tail (write the manifest, reopen, verify) into a core function every domain calls.
 5. Split `traceapi.Install` into the core's bridge methods and query files and the `llvm` domain's. The installer
@@ -1629,7 +1797,27 @@ Tasks:
 
 Validation: the checks of §4.6. The outputs recorded in step 1 and at the end of the phase are equal.
 
-### 8.2 Phase 2: the v8 domain on node 22.23.5
+### 8.2 Phase 2: the core's query surface, on LLVM
+
+The generic contract is built and proven on the domain that exists, before V8 arrives. Design-doc 02 §7.1 has the file
+plan and the tests in detail.
+
+Tasks:
+
+1. `pkg/tracecore`: the records of §4.2, with the file form of `Ref`. `Verify` checks `files` (§4.4). `capture --into`
+   merges variants into an existing capture (§4.4, D6).
+2. The core's query files: `core.domain` (§4.3); stages, nodes, sites and events; `q.nodes`, `q.count`, `q.metric`
+   over snapshots; joins and row comparisons; the new parameter kinds and `plan.params()`; fragments with targets and
+   fields; docs, their registry and `q.complete`; diagnostics; cursors and notes (design-doc 02 §4).
+3. The llvm domain registers itself: stages are today's timelines with `PassStep`'s fields, snapshots are `irSnapshot`
+   and `machineSnapshot` mapped to nodes, sites are debug locations, events are remarks. Today's names become the
+   `llvm.v1` fragment (design-doc 02 §4.10).
+
+Validation: phase 1's checks still pass unchanged (every legacy query answers exactly as before, `pkg/doc/doc_test.go`
+included), and each pair of design-doc 02 §7.1's golden pairs, a query in the grammar and its legacy form, gives equal
+results on `capture-sum`.
+
+### 8.3 Phase 3: the v8 domain on node 22.23.5
 
 Tasks:
 
@@ -1637,13 +1825,14 @@ Tasks:
    sets of V8 flags; the split of stdout into `bytecode` and `trace`; streams, files, manifest.
 2. Parsers: `pkg/v8/listing.go` for the bytecode listing (compiler-toolkit's `listing.ts` is the reference for every
    line shape); `pkg/v8/log.go` for every v8.log record of §2 (fixed fields, escapes, the two text tails);
-   `pkg/v8/feedback.go` for the printed vector; `pkg/v8/turbo.go` for the Turbolizer JSON and its per-phase summaries;
-   `pkg/v8/trace.go` for bailout and compile lines.
-3. `pkg/v8/join.go`: `Open` builds the `Function`s; joins ICs and map transitions by pc, deopts by opt id and pc,
-   feedback by code start, and compiles by opt id.
-4. `pkg/v8/query/*.js` and the bridge: the API of §5.5, the `q.v8` metrics for the plan engine, help text and
-   unavailable statuses.
-5. A help page, `trace-repl help trace-repl-v8`, with the probe and mandel examples.
+   `pkg/v8/feedback.go` for the printed vector; `pkg/v8/turbo.go` for the Turbolizer JSON and its per-track stage
+   summaries (D7); `pkg/v8/trace.go` for bailout and compile lines.
+3. `pkg/v8/join.go`: `Open` builds the `Function`s with their function ids (§5.4); joins ICs and map transitions by pc,
+   deopts by opt id and pc, feedback by code start, and compiles by opt id; resolves each graph node's site through its
+   origin chain.
+4. `pkg/v8/query/*.js` and the bridge: the `core.domain` registration of §4.3 (tracks, sites, event kinds, snapshots
+   read through the bridge), the `v8.v1` fragment, doc entries, run-local fields and unavailable statuses (§5.5).
+5. A help page, `trace-repl help trace-repl-v8`, with the probe and mandel examples, generated from the doc registry.
 
 Tests:
 
@@ -1653,40 +1842,44 @@ Tests:
   tests need.
 - **Parser tests** per record kind, on lines from the excerpts file. For example, the feedback-vector record of `pt` must
   give slot 1 as `LoadProperty MONOMORPHIC` with one map.
-- **Golden queries**: the facts of §2 become assertions. `pt.ics()` has offsets 0 and 5 with slots 1 and 3; `add` has
-  two deopts at offset 2 with the reasons of §2.8; `point.survivors("V8.TFLoadElimination", NumberMultiply)` has the
-  offsets 21, 37, 61 and 67; no phase of `run` has an `Allocate` node.
+- **Golden queries**: the facts of §2 become assertions, written in the grammar. `pt.events("ic")` has sites at
+  offsets 0 and 5 with slots 1 and 3; `add.events("deopt")` has two deopts at offset 2 with the reasons of §2.8; at
+  `V8.TFLoadElimination`, `point`'s `NumberMultiply` nodes have sites 21, 37, 61 and 67; no `turbofan` stage of `run`
+  has an `Allocate` node. Design-doc 02 §3.2 to §3.9 run as tests on the same fixtures.
 - **End to end**: capture the probe and mandel with the real node, skipping when node 22.23.5 is absent, as the LLVM
   capture test skips without LLVM 18.
 
-Validation: the golden queries pass on a fresh capture, `go test ./...` passes, and phase 1's LLVM checks still pass.
+Validation: the golden queries pass on a fresh capture, `go test ./...` passes, and the checks of phases 1 and 2 still
+pass.
 
-### 8.3 Phase 3: the ctk domain and joins
+### 8.4 Phase 4: the ctk domain and joins
 
 Tasks:
 
 1. In compiler-toolkit, in its own ticket and under its own gates: apps/js writes `ctk-stages/1` (§6.3) beside a
-   capture.
-2. In trace-repl: `pkg/ctk` reads it as a variant with `compiler: "ctk"`, with stage timelines per function and events.
-3. `a.join(v8Function, ctkFunction)` and the joined table of §6.4; a refusal when the program digests differ.
+   capture, with each function's `bytecodeSHA256`.
+2. In trace-repl: `pkg/ctk` registers a domain that reads it as a variant with `compiler: "ctk"`: tracks `ign`, `tjs`
+   and `mid`, sites from `loc`, events of kinds `refused` and `bailout` (§6.3). `capture --into` adds it to the V8
+   capture of the same program.
+3. The joined table of §6.4 as a golden query; the join reports whether the programs' digests differ (§6.2).
 
-Validation: on mandel, every ign op with a slot in `point` and `run` joins to one bytecode instruction with the same
-slot, and the joined table lists the six multiplies of `point` with V8's outcome for each.
+Validation: on mandel, every ign op with a slot in `point` and `run` has a site key equal to the key of one bytecode
+instruction with the same slot, and the joined table lists the six multiplies of `point` with V8's outcome for each.
 
-### 8.4 Phase 4: d8, if warranted
+### 8.5 Phase 5: d8, if warranted
 
 As in §7. Validation: d8's bytecode for the probe and for mandel equals node's, function by function, before any Maglev
 data is used.
 
-### 8.5 Risks and open questions
+### 8.6 Risks and open questions
 
 - **V8's formats are internal.** The log, the listing and the Turbolizer JSON change between V8 versions. The domain
   pins 12.4.254.21 and refuses other versions; a version change means a new parser version, tested on new fixtures.
 - **Observing changes behaviour.** Tracing disables concurrent recompilation, and the timing of lazy feedback
   allocation differed between two flag sets (§2.4). A capture answers "what did V8 do in this run", not "what does V8
   do". Timing comes from runs without tracing flags, never from a capture.
-- **Bytecode identity across drivers** was verified for three functions of two programs. Once phase 3 exists, a test
-  should check it for every corpus program compiler-toolkit has.
+- **Bytecode identity across drivers** was verified for three functions of two programs. Once phase 4 exists, a test
+  should check it for every corpus program compiler-toolkit has. The function id of §5.4 depends on it.
 - **Node's own code in the log.** 18 MB per run, nearly all of it startup. If capture size matters, an option can drop
   records outside the program's scripts at capture time. The default keeps them, because a dropped record cannot be
   cited.
@@ -1695,7 +1888,16 @@ data is used.
 - **Open:** whether `run`'s two `ChangeInt32ToTagged` nodes (feeding Phis at script positions 456 and 545) can ever
   allocate. This build has pointer compression off (`v8_enable_pointer_compression` is 0), so its Smis are 32-bit, and
   an int32 should always fit one; the domain should be able to show this from the final machine graph.
-- **Open:** whether phase summaries keep the 28 `turboshaft_custom_data` entries, or only keep them as text.
+- **Open:** whether the 28 `turboshaft_custom_data` entries become parsed attributes of their Turboshaft stage, or are
+  kept as text.
+- **Open:** whether the `origin.bytecodePosition` of a node from an inlined function is an offset in the inlined
+  function's bytecode. `sourcePosition.inliningId` suggests so; it was not observed. Phase 3 checks it on `run`, which
+  inlines `point`, because the sites of inlined nodes depend on it.
+- **The two meanings of `events`.** Today's `events(phase)` (dumps) and the grammar's `events(kind)` (events at sites)
+  share a name, kept apart by `core.domain` (§4.3, design-doc 02 §4.10). If that confuses users in phase 2, the new
+  verb can be renamed before phase 3 makes it public.
+- **Proxy cost.** Design-doc 02 returns every public object through a Proxy for its diagnostics; phase 2 measures the
+  cost in goja before plans, and not only handles, go through it.
 
 ---
 
@@ -1711,21 +1913,33 @@ data is used.
 - **Domain** (this design): the part of trace-repl that knows one compiler's capture, files and syntax.
 - **Feedback slot, feedback vector**: the per-instruction entry, and the per-function array, in which Ignition and
   Sparkplug record types and maps for TurboFan.
+- **Fragment** (design-doc 02): a named, versioned set of methods and fields added to handles and rows; how a domain
+  ships its shorthands.
+- **Function id** (this design): a function's name, bytecode digest and, for repeats, rank; the same in V8 and
+  compiler-toolkit (§5.4).
 - **ign, tjs, mid**: compiler-toolkit apps/js's IRs: the bytecode as SSA, typed JavaScript, and the toolkit's
   machine-level IR.
 - **Inline cache (IC)**: the per-instruction cache of maps and handlers behind property accesses and calls. Its state is
   one of `X 0 1 ^ P N D G`.
 - **Map**: V8's hidden class, an object's layout and prototype. **Transition**: the edge from one map to the next when
   a property is added.
+- **Node** (this design): one element of a stage's snapshot: an LLVM instruction, a TurboFan node, a Turboshaft
+  operation, a compiler-toolkit op (§4.2).
+- **Note** (design-doc 02): a session's own record at a site; an event of kind `note` that never enters the capture.
 - **Optimization id (opt id)**: TurboFan's per-process compile counter; it names the Turbolizer file and appears in
   deopt traces.
 - **OSR**: on-stack replacement, entering optimized code in the middle of a running loop.
 - **Phase** (TurboFan): one step of the optimizing pipeline; the Turbolizer JSON holds the graph after each.
+- **Site, site key** (this design): a place in the program (a source location, a bytecode instruction), and its
+  canonical key, which joins compare (§5.4).
 - **Smi**: a small integer stored in a tagged value itself, not in a heap object (32-bit in this build).
 - **SFI**: SharedFunctionInfo, V8's per-function (not per-closure) object; its address names a function within a run.
+- **Snapshot** (this design): what one stage contains, read as nodes or as text; the seam between the core and a
+  domain (§3.5).
 - **Sparkplug**: V8's baseline compiler, from bytecode to machine code without speculation.
-- **Turboshaft**: TurboFan's newer IR (operations in basic blocks), used after scheduling in this V8.
 - **Stage timeline, site events** (this design): the two generic shapes of evidence (§1.2).
+- **Track** (this design): one ordered list of a function's stages in one IR, per compile for V8 (D7).
+- **Turboshaft**: TurboFan's newer IR (operations in basic blocks), used after scheduling in this V8.
 - **Turbolizer JSON**: the file `--trace-turbo` writes per compilation.
 
 ### 9.2 V8 sources (node v22.23.5, `deps/v8/`, V8 12.4.254.21)
@@ -1757,6 +1971,9 @@ Base URL: `https://raw.githubusercontent.com/nodejs/node/v22.23.5/deps/v8/`.
 | `pkg/tracecapture/capture.go` | the LLVM capture runner |
 | `pkg/traceapi/install.go` | the bridge and the installation of the query library |
 | `pkg/traceapi/query/*.js` | the query language |
+| `pkg/traceapi/query/40-snapshots-states-metrics.js` | states and snapshots: the LLVM side of the snapshot seam (§3.5) |
+| `pkg/traceapi/query/70-fragments-and-sessions.js` | fragments, `q.explain`, session pins |
+| `pkg/tracearchive/profiles.go` | the checked reader `Verify` will use for `files` (§4.4) |
 | `pkg/tracerepl/service.go`, `http.go`, `jobs.go` | sessions, cells, jobs, HTTP |
 | `cmd/trace-repl/serve.go` | the service's construction (`newService`) and its inventory |
 | `pkg/picocalc/picocalc.go` | the one plugin |
@@ -1780,6 +1997,7 @@ Base URL: `https://raw.githubusercontent.com/nodejs/node/v22.23.5/deps/v8/`.
 
 | path | contents |
 | --- | --- |
+| `design-doc/02-one-query-grammar-for-every-domain-the-unified-javascript-api.md` | the query API: grammar, examples, semantics, plan |
 | `scripts/01-capture-probe.sh` | a capture with the flag set of §2.9 |
 | `scripts/02-turbo-phases.py` | per-phase node counts and opcode changes |
 | `scripts/03-ic-join.py` | IC records joined to bytecode instructions |

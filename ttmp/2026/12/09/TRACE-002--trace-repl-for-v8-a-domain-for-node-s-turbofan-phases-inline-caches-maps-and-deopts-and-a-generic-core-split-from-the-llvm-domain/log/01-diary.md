@@ -19,7 +19,7 @@ RelatedFiles:
       Note: Verbatim excerpts of the probe and mandel captures
 ExternalSources: []
 Summary: 'Investigation diary for TRACE-002: the trace-repl survey, the V8 probes on node 22.23.5, V8 12.4''s logging sources, the compiler-toolkit join, and the guide''s writing and delivery.'
-LastUpdated: 2026-12-09T12:30:00-05:00
+LastUpdated: 2026-12-09T13:05:33-05:00
 WhatFor: How the TRACE-002 guide's facts were obtained, with the exact commands and what failed
 WhenToUse: Before relying on a fact in the guide, or before repeating a capture
 ---
@@ -629,3 +629,98 @@ remarquee upload bundle "$PWD/ttmp/2026/12/09/TRACE-002--…/design-doc/01-a-v8-
 ### Technical details
 
 - reMarkable path: `/ai/2026/12/09/TRACE-002/TRACE-002 V8 domain for trace-repl`.
+
+## Step 9: Review of the guide, the unified query API, and the second revision
+
+The guide was reread against the query library's source after a review conversation, and two things came out of it:
+six places where the design was wrong or silent, and a different shape for the JavaScript API. Both went into the
+documents in one step: the fixes into the guide, and the API into a new design-doc 02.
+
+### Prompt Context
+
+**User prompts (verbatim), in order:**
+- "Checkout worktree trace-002/v8-design and read the design doc and tell me what you understand from it."
+- "what is you rtake on a unified / streamlined JS API after integrating v8 functionality, here are my core tenets for
+  APIs which might inform your work: simple elegant composable on top of a sound core, that's the key" (with a pasted
+  brief: a fluent builder around a core grammar of composable components, lambdas run at build time or run time, an
+  IR/DAG mode and a direct mode for agents, parameters such as sliders, proxies for diagnostics, fragments to extend
+  components, and `doc({})` / `doc(x => …)` on every construct; "Output only examples, from simple to complex")
+- "ok does the design doc need updates you think?"
+- "unified API + fixes, apply"
+
+**Assistant interpretation:** Apply the six fixes to design-doc 01 and write the unified API as its own design doc,
+keeping doc 01 as the analysis and architecture.
+**Inferred user intent:** A design that phase 1 can start from without the gaps found in review, and an API that stays
+small as domains are added.
+**Commit (code):** none; documents only, not committed yet.
+
+### What I did
+
+- Checked the worktree out at `../trace-repl-v8-design` (`git worktree add ../trace-repl-v8-design trace-002/v8-design`).
+- Read the guide in full, then the query library: `10-plans-and-scopes.js` (plans, `q.run`, strict views),
+  `20-rows-prints-timelines.js` (row verbs), `30-archive-and-ir.js` (handles, `events`), `40-snapshots-states-metrics.js`
+  (states), `60-compare-params-module.js` (compare, params), `70-fragments-and-sessions.js` (fragments, explain), and
+  `archive.go` / `profiles.go` for what `Verify` covers.
+- Doc 01, the fixes: §3.5 names the real seam (a state is a dump parsed as LLVM IR, `40-…:108-140`); §4.2 gains
+  tracks, nodes, sites, events and the file form of `Ref`; §4.3 becomes a thin Go interface (`Domain`, `Dialect`,
+  `Data` with `Bridge`/`QueryFiles` per domain) plus `core.domain` in JavaScript; §4.4 adds verification of `files`
+  and `capture --into`; §5.1 redefines a variant as one run of one program; §5.4 adds the function id and site key;
+  §5.5 and §5.6 are rewritten as what the v8 domain supplies to the grammar; §6.2–6.4 join by site keys; §8 gains a
+  phase 2 (the core surface on LLVM) and renumbers the rest to five phases; decisions D5–D9; glossary entries.
+- Doc 02, new: the grammar, five rules, 14 examples from simple to complex, semantics of lambdas, specs, joins,
+  comparisons, parameters, fragments, docs, diagnostics, cursors and notes, the mapping of today's names, decisions
+  A1–A7, alternatives, a test plan with golden pairs, open questions.
+- Tasks: a checked revision task, a new phase 2 task, phases 3–5 renamed. Changelog entry, index overview, doc 02
+  related to six query files.
+
+### What worked
+
+- Every example value in doc 02 is either a fact the guide observed (cited by section) or marked `…`/illustrative.
+- Code lines in both documents are at most 90 columns (checked with awk), and code fences are balanced (88 and 32).
+
+### What didn't work
+
+- The first `Write` of doc 02 failed: the file `docmgr doc add` created had not been read in this session, and the
+  tool refuses to overwrite an unread file. Read it, then wrote it again.
+- Splicing §5.5–5.6 with a Python script changed the file on disk, so the next `Edit` calls were refused until the
+  file was read again.
+
+### What I learned
+
+- `Verify` inflates streams only (`archive.go:461-468`); modules and profiles are checked on first read
+  (`readGzipChecked`, `profiles.go:153`). A `Ref` into `files` therefore needs `Verify` to learn about files.
+- `fn.events(phase)` already exists as another name for `fn.timeline(phase)` (`30-archive-and-ir.js:62`), so the
+  grammar's `events(kind)` needs a dispatch rule or a different word.
+- Fragments today target only `"irFunction"` and `fn.with(f)` returns an object of members, not an extended handle;
+  the grammar keeps that as legacy and adds `handle.use(f)`.
+
+### What was tricky to build
+
+- Keeping one source per fact across two documents: doc 01 owns the records, keys and phases; doc 02 owns the API.
+  §5.5 of doc 01 lists only what the v8 domain supplies and points to doc 02 for use.
+- Choosing where the generic contract lives. Putting `Stages`/`Events` on a Go interface (the first revision) gave them
+  no reader in phase 1, and LLVM's snapshots are parsed in JavaScript; the contract moved to `core.domain` (D5).
+
+### What warrants a second pair of eyes
+
+- D5 (thin Go interface, contract in JavaScript) and the `events` dispatch rule (doc 02 §4.10, A7): both are
+  judgement calls with alternatives recorded.
+- The function id (§5.4) assumes compiler-toolkit's listing yields the same bytecode bytes as V8's; verified for
+  three functions only (§8.6).
+- The new phase 2 makes the plan longer; the argument for it is that it proves the core on LLVM before V8 arrives.
+
+### What should be done in the future
+
+- Commit the revision; optionally upload both documents to reMarkable beside the first revision.
+- Phase 1 when scheduled.
+
+### Code review instructions
+
+- Doc 01: read "How to read this document" (the revision note), then §3.5, §4.2–4.4, §4.7 (D5–D9), §5.4–5.6, §8.
+- Doc 02: §2 (grammar and rules), §3 (examples), §4.10 (today's names), §7 (plan).
+- `docmgr doctor --ticket TRACE-002 --stale-after 30`.
+
+### Technical details
+
+- Worktree: `/home/manuel/code/wesen/go-go-golems/trace-repl-v8-design`, branch `trace-002/v8-design` at a696f40.
+- Doc 01 is now 2,008 lines (16,700 words); doc 02 is 857 lines (6,800 words).
