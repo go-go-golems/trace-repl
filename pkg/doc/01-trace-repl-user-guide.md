@@ -317,6 +317,31 @@ q.run(fn.stages("middle").at("SROAPass").nodes({ op: ["phi", "load", "mul", "add
 ]
 ```
 
+A result holds at most 200 rows unless `q.run` is given `maxRows`. Its `count` is always the full number, and `truncated` and `note` say when rows were left out, so a cell that computes over every row, rather than showing them, passes `maxRows`:
+
+```js
+// capture: sum
+const all = q.run(a.events()); ({ count: all.count, shown: all.rows.length, truncated: all.truncated, note: all.note })
+```
+
+```json
+{
+ "count": 447,
+ "shown": 200,
+ "truncated": true,
+ "note": "showing 200 of 447; q.run(plan, { maxRows: n }) shows more"
+}
+```
+
+```js
+// capture: sum
+q.run(a.events(), { maxRows: 1000 }).rows.length
+```
+
+```json
+447
+```
+
 A cursor steps through evaluated rows. A stage cursor also reports how the node counts changed since the previous stage, by op:
 
 ```js
@@ -702,6 +727,7 @@ The service is for trusted users on one machine. It binds only loopback addresse
 | `cell stopped at its evaluation deadline` | The cell ran longer than 15 seconds. | Send it as a job: `eval --job --job-timeout 300`. |
 | HTTP 409 `session is busy with job ...` | A job holds the session. | Wait with `trace-repl job --job-id ID`, stop it with `--stop`, or use another session. |
 | HTTP 404 `session ... expired after 2h0m0s idle` | The session was unloaded after `--idle`. | Open a new session and send your setup cells again. |
+| A count computed from `q.run(plan).rows` is too small | A result holds at most 200 rows by default (`truncated: true`). | Pass `q.run(plan, { maxRows: n })`, or count in the plan with `.count()`. |
 | A change row has status `gap` | The stages were filtered before measuring. | Filter the change rows (`.changes().where(...)`), not the stages. |
 | `[runLocalKey] join on ...` | The join's key is an address or id that means something inside one run only. | Join on `site`, or join within one variant. |
 | `[unknownMethod] ... did you mean ...` | A misspelled member, or a domain's member on another domain's handle (`notInDomain`). | Use the member the message names; `q.complete(handle, "")` lists them. |
