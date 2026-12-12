@@ -64,6 +64,7 @@ type captureSettings struct {
 	TurboFilter      string   `glazed:"turbo-filter"`
 	KeepRecords      string   `glazed:"keep"`
 	CtkJS            string   `glazed:"ctk-js"`
+	CtkNativeCosts   bool     `glazed:"ctk-native-costs"`
 	CtkNode          string   `glazed:"ctk-node"`
 }
 
@@ -134,6 +135,7 @@ for the format, sizes and choices.`),
 			fields.New("keep", fields.TypeChoice, fields.WithChoices(v8.KeepAll, v8.KeepProgram), fields.WithDefault(v8.KeepAll),
 				fields.WithHelp("v8: all keeps v8.log and stdout whole (node's own startup is most of them); program keeps the program's records and listings only")),
 			fields.New("ctk-js", fields.TypeString, fields.WithHelp("ctk: compiler-toolkit's apps/js directory, whose `stages` command compiles the program whole")),
+			fields.New("ctk-native-costs", fields.TypeBool, fields.WithHelp("ctk: run the compiled program under Callgrind and record direct call costs at bytecode sites (Linux x86-64)")),
 			fields.New("ctk-node", fields.TypeString, fields.WithHelp("ctk: the node that runs apps/js's command line (default: node on PATH); apps/js finds its own node 22.23.5 for the bytecode")),
 		),
 	)}
@@ -311,7 +313,7 @@ func captureCtk(ctx context.Context, s captureSettings, gp middlewares.Processor
 	if len(s.Inputs) != 1 {
 		return errors.Errorf("a ctk capture compiles one program; got %d inputs (capture each, then add it with --into)", len(s.Inputs))
 	}
-	opts := ctk.CaptureOptions{Program: s.Inputs[0], Force: s.Force, Name: s.Name, Title: s.Title, Variant: s.Variant, AppsJS: s.CtkJS, Node: s.CtkNode}
+	opts := ctk.CaptureOptions{Program: s.Inputs[0], Force: s.Force, Name: s.Name, Title: s.Title, Variant: s.Variant, AppsJS: s.CtkJS, Node: s.CtkNode, NativeCosts: s.CtkNativeCosts}
 	if !s.Quiet {
 		opts.Log = func(format string, args ...any) { fmt.Fprintf(os.Stderr, "capture: "+format+"\n", args...) }
 	}

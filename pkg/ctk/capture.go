@@ -18,6 +18,7 @@ import (
 // CaptureOptions are the inputs of one ctk capture: one program compiled
 // whole by a compiler-toolkit checkout's apps/js.
 type CaptureOptions struct {
+	NativeCosts bool   // run the compiled program under Callgrind
 	Program     string // the JavaScript file to compile
 	Output      string // the capture directory to write
 	Force       bool
@@ -106,6 +107,18 @@ func Capture(ctx context.Context, o CaptureOptions) (*CaptureResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if o.NativeCosts {
+		measured := false
+		for _, st := range f.Stages {
+			if st.Track == "native" {
+				measured = true
+				break
+			}
+		}
+		if !measured {
+			return nil, errors.New("no native stage recorded: use apps/js with --native-costs support and select a compiled function")
+		}
+	}
 	d := sha256.Sum256(program)
 	sum := hex.EncodeToString(d[:])
 	if f.Program.SHA256 == nil || *f.Program.SHA256 != sum {
@@ -182,6 +195,9 @@ func runStages(ctx context.Context, o CaptureOptions, node, cli, work, program s
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
 	args := []string{"--conditions=ctk-source", cli, "stages", program, "-o", StagesFile}
+	if o.NativeCosts {
+		args = append(args, "--native-costs")
+	}
 	step := tracearchive.Step{Name: "apps/js stages", Command: append([]string{node}, args...)}
 	cmd := exec.CommandContext(ctx, node, args...)
 	cmd.Dir = work

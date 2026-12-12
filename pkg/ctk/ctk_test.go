@@ -312,3 +312,23 @@ func TestCaptureEndToEnd(t *testing.T) {
 	eq(t, vm, `a.variant("mandel-900.ctk").functions().map(n => a.variant("mandel-900.ctk").function(n).id)`,
 		`["#496eb512800b", "point#55160ecf8fad", "run#59edf467919f"]`)
 }
+
+func TestNativeCalls(t *testing.T) {
+	doc := `{"format":"ctk-stages/1","functions":[{"key":"f#abc","name":"f","compiled":true,"instructions":[{"offset":10,"text":"TestEqualStrict"}]}],
+	"stages":[{"track":"native","fn":"f#abc","name":"callgrind","ops":[
+	{"id":0,"op":"call","site":"f#abc@10","attrs":{"pc":"0x100","calls":5,"inclusiveIr":136}},
+	{"id":1,"op":"call","site":"f#abc@10","attrs":{"pc":"0x108","calls":0,"inclusiveIr":0}}]}]}`
+	f, err := ctk.ParseFile([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := ctk.Build("test", f, func(int) tracearchive.FileRef { return tracearchive.FileRef{} })
+	fn, _ := v.Function("f")
+	nodes, err := v.Nodes(fn, "native", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 2 || nodes[0].Site.Key != "f#abc@10" || nodes[0].Attrs["inclusiveIr"] != float64(136) || nodes[1].Attrs["calls"] != float64(0) {
+		t.Fatalf("native calls: %+v", nodes)
+	}
+}

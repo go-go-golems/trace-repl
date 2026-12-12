@@ -1,7 +1,7 @@
 // Package ctk is trace-repl's compiler-toolkit domain: a JavaScript program
 // compiled whole by compiler-toolkit's apps/js, read from the stages file
 // apps/js writes (ctk-stages/1, CTK-JS-TRACE-REPL; TRACE-002 phase 4). A
-// variant is one program. Each function's stages are three tracks, one per IR
+// variant is one program. Each function's stages are IR tracks and optional native call costs
 // (ign, tjs, mid: mid after lowering, then after each of mid's passes that
 // changed it); each op is a node at the bytecode instruction it came from; a
 // function the compiler refused is a refused event. Functions and sites are

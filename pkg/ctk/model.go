@@ -15,8 +15,8 @@ const Format = "ctk-stages/1"
 // StagesFile is the name of the stages file in a ctk variant.
 const StagesFile = "stages.json"
 
-// Tracks are the IRs of apps/js's whole-program compiler, in pipeline order.
-var Tracks = []string{"ign", "tjs", "mid"}
+// Tracks are the compiler IRs and optional native measurements, in pipeline order.
+var Tracks = []string{"ign", "tjs", "mid", "native"}
 
 // Kinds are the event kinds of the ctk domain.
 var Kinds = []string{"refused"}
