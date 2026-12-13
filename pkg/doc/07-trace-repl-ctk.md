@@ -23,7 +23,7 @@ SectionType: Tutorial
 
 compiler-toolkit's `apps/js` compiles the bytecode V8 prints for a JavaScript program: it reads node's listing, translates each function into an SSA IR (`ign`), speculates (`tjs`) and lowers to `mid`, the IR its backends compile. The **ctk domain** reads what `apps/js` did to each function, stage by stage, and keys every op by the bytecode instruction it came from, exactly as the v8 domain (`trace-repl help trace-repl-v8`) keys V8's records. The same instruction has the same **site key** in both domains, `point#55160ecf8fad@21`: the function's name, the first 12 hex digits of the SHA-256 of its bytecode, and the instruction's offset. A query can therefore put, for each instruction, V8's feedback and TurboFan's nodes next to our ops.
 
-A **ctk variant** is one program compiled whole. Its functions' instructions are **sites**; each function has three **tracks** of **stages**, one per IR; each op of a stage is a **node** with its site; a function `apps/js` does not compile is a **refused** event.
+A **ctk variant** is one program compiled whole. Its functions' instructions are **sites**; each compiled function has three IR **tracks** of **stages** and optionally a native track; each op of a stage is a **node** with its site; a function `apps/js` does not compile is a **refused** event.
 
 ## Capturing a program
 
@@ -49,7 +49,7 @@ The `.js` extension chooses the v8 domain, so a ctk capture always names `--doma
 
 An op's site is the first instruction found from the op back through the values it was made from: a lowering copies its instruction, and a pass that rewrites a value names the value it replaces. An inlined JavaScript function keeps its own instructions; a runtime builtin inlined at a call, and the root stack's stores and reloads around a call, are charged to the instruction of the call.
 
-The `ctk.v1` fragment adds `fn.refusals()` (`events("refused")`), `fn.final(spec)` (`stages("mid").last().nodes(spec)`) and `describe()` on functions and variants.
+The `ctk.v1` fragment adds `fn.refusals()` (`events("refused")`), `fn.final(spec)` (`stages("mid").last().nodes(spec)`), `fn.native(spec)` for direct-call measurements and `describe()` on functions and variants. Use `fn.describe().tracks` to see which tracks the capture recorded for this function. The list from `fn.tracks()` includes every supported track, even when native profiling was off.
 
 ## Examples
 
@@ -164,3 +164,25 @@ One `add` in ign and one `generic_binary` in tjs become, in mid, a call of `Gene
 - compiler-toolkit's `apps/js/docs/trace-repl.md`: the `stages` file and the recipes an `apps/js` developer uses.
 - `trace-repl help trace-repl-js-api`: the query grammar (stages, nodes, sites, events, joins).
 - `trace-repl help trace-repl-capture`: the capture format.
+
+
+## Native direct-call costs
+
+With compiler-toolkit CTK-JS-028 on Linux x86-64, add `--ctk-native-costs` to a `--domain ctk` capture.
+This runs the compiled input under Valgrind Callgrind and checks its stdout against Node. Use trusted,
+deterministic inputs. Capture requires the native C toolchain, GNU nm and Callgrind. Opening the saved
+capture requires none of those tools.
+
+For the React SSR example, query the tag comparison at bytecode offset 10 in CTK variant c.
+
+~~~js
+const f = a.variant("c").function("getChildFormatContext")
+q.run(f.native({site: 10}).select("site.key", "attrs.pc", "attrs.target", "attrs.calls", "attrs.inclusiveIr")).rows
+~~~
+
+`native(spec)` expands to `stages("native").last().nodes(spec)`. Each row identifies an emitted direct
+call with a bytecode origin. Join on site across variants. Within one capture, `attrs.binary` identifies
+the ELF image by SHA-256, `attrs.pc` identifies the call instruction within it, and `attrs.caller` is the
+machine function containing the call. A cold copy can have zero executions even when another copy ran.
+The instruction count includes descendants, so adding it to nested costs double counts work. Calls
+without bytecode origins and indirect calls are outside this track.

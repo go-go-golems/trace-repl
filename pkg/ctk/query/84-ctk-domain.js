@@ -58,6 +58,8 @@
     return new StageRows({ dom: DOMAINS.get('ctk'), variant: h.variant, fn: h.name, track, compile: null, label,
       list: () => {
         const out = callBridge('ctkStages', [h.variant, h.name, track]);
+        if (!out.length && track === 'native') throw Unavailable('absent', 'noNativeCosts', h.name + ' has no native calls track in ' + h.variant +
+          ' (capture a compiled function with --ctk-native-costs)');
         if (!out.length) throw Unavailable('absent', 'notCompiled', h.name + ' has no ' + track + ' stage in ' + h.variant +
           ' (apps/js refused it: fn.events("refused") says why)');
         return out;
@@ -93,7 +95,7 @@
   function ctkDocs(h, what) {
     const variant = what === 'variant' ? h.name : h.variant, d = ctkDescribe(variant);
     const out = { title: (what === 'function' ? h.name + ' · ' : '') + 'ctk · ' + variant,
-      summary: d.program + ' compiled whole by compiler-toolkit apps/js (bytecode of V8 ' + d.v8 + ') · tracks ign, tjs, mid · ' +
+      summary: d.program + ' compiled whole by compiler-toolkit apps/js (bytecode of V8 ' + d.v8 + ') · tracks ign, tjs, mid and optional native · ' +
         d.compiled + ' of ' + d.functions + ' functions compiled' + (d.events.refused ? ', ' + d.events.refused + ' refused' : '') };
     if (what === 'function') {
       const f = ctkFunctions(h.variant).filter(x => x.name === h.name)[0];
@@ -104,7 +106,7 @@
 
   const CTK_DOMAIN = core.domain({
     name: 'ctk',
-    tracks: ['ign', 'tjs', 'mid'],
+    tracks: ['ign', 'tjs', 'mid', 'native'],
     kinds: ['refused'],
     nodeUnit: 'ops',
     fields: {
@@ -115,7 +117,7 @@
     runLocal: {},
     variant: name => new CtkVariant(name),
     describeVariant: v => { const d = ctkDescribe(v); return { variant: v, domain: 'ctk', program: d.program, functions: d.functions, compiled: d.compiled }; },
-    tracksOf: () => ['ign', 'tjs', 'mid'],
+    tracksOf: () => ['ign', 'tjs', 'mid', 'native'],
     stages: ctkStages,
     snapshot: ctkSnapshot,
     text: ctkStageText,
@@ -129,6 +131,7 @@
     .on('ctk.function', {
       refusals: fn => fn.events('refused'),
       // the ops of mid after its last pass: what the backends compile
+      native: (fn, spec) => fn.stages('native').last().nodes(spec),
       final: (fn, spec) => fn.stages('mid').last().nodes(spec),
       describe: fn => copyRecord(ctkFunctions(fn.variant).filter(f => f.name === fn.name)[0]),
     })
@@ -138,6 +141,7 @@
     .doc({ title: 'ctk.v1', summary: 'shorthands of the ctk domain: each is one grammar expression or an eager listing',
       members: {
         refusals: { signature: 'refusals()', summary: 'why apps/js did not compile the function', core: 'events("refused")' },
+        native: { signature: 'native(spec?)', summary: 'x64 direct calls by bytecode site with attrs.pc, caller, target, calls and inclusiveIr. Nested costs overlap.', core: 'stages("native").last().nodes(spec)' },
         final: { signature: 'final(spec?)', summary: 'the ops of mid after its last pass', core: 'stages("mid").last().nodes(spec)' },
         describe: { signature: 'describe()', summary: 'a function: key, apps/js id, compiled, tracks; a variant: program, producer, counts (eager)' },
       } });
