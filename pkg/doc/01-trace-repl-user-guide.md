@@ -237,12 +237,12 @@ Every domain describes a compiler's work with the same five nouns, and supplies 
 | Noun | What it is | LLVM | V8 | compiler-toolkit (`ctk`) |
 | --- | --- | --- | --- | --- |
 | **function** | One function of the program, named by `v.function(name)`. | An IR function. | A JavaScript function, named by its bytecode's digest. | The same functions, with the same names. |
-| **stage** | The function after one step of one **track**, in order. | One print after a pass; tracks `middle` (opt) and `backend` (llc). | One TurboFan phase; tracks `turbofan`, `turboshaft`, `codegen`. | One step of one IR; tracks `ign`, `tjs`, `mid`. |
-| **node** | One element of a stage. | An IR instruction. | A graph node or Turboshaft operation. | An op. |
+| **stage** | The function after one step of one **track**, in order. | One print after a pass; tracks `middle` (opt) and `backend` (llc). | One TurboFan phase; tracks `turbofan`, `turboshaft`, `codegen`. | An IR step in `ign`, `tjs` or `mid`, or a Callgrind measurement in the optional `native` track. |
+| **node** | One element of a stage. | An IR instruction. | A graph node or Turboshaft operation. | An IR operation or a native direct call. |
 | **site** | A place in the source a node or event refers to. | A `!dbg` source location. | A bytecode instruction. | The same bytecode instruction. |
 | **event** | A record at a site, of one **kind**. | `remark`. | `tier`, `compile`, `ic`, `map`, `feedback`, `deopt`. | `refused`. |
 
-Every function also has events of kind `note`: what you record in the session (chapter 13). `fn.tracks()` lists a function's tracks and event kinds:
+Every function also has events of kind `note` for what you record in the session (chapter 13). `fn.tracks()` lists the track names and event kinds you can query for the variant.
 
 ```js
 // capture: sum
@@ -261,8 +261,19 @@ fn.tracks()
 ```json
 [
   {"variant": "mandel", "tracks": {"stages": ["turbofan", "turboshaft", "codegen"], "events": ["tier", "compile", "ic", "map", "feedback", "deopt", "note"]}},
-  {"variant": "mandel.ctk", "tracks": {"stages": ["ign", "tjs", "mid"], "events": ["refused", "note"]}}
+  {"variant": "mandel.ctk", "tracks": {"stages": ["ign", "tjs", "mid", "native"], "events": ["refused", "note"]}}
 ]
+```
+
+For CTK, `fn.describe().tracks` lists the tracks with recorded stages for that function. This capture of `point` was made without `--ctk-native-costs`, so it contains only the three IR tracks.
+
+```js
+// capture: v8+ctk
+a.variant("mandel.ctk").function("point").describe().tracks
+```
+
+```json
+["ign", "tjs", "mid"]
 ```
 
 The nouns are why one grammar serves three compilers. A question such as "which step changed the number of multiplies in this function" is a stage list, a node count and a difference between consecutive stages in every domain; only the track's name and the op's name change.

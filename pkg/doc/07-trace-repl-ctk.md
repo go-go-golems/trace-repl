@@ -49,7 +49,7 @@ The `.js` extension chooses the v8 domain, so a ctk capture always names `--doma
 
 An op's site is the first instruction found from the op back through the values it was made from: a lowering copies its instruction, and a pass that rewrites a value names the value it replaces. An inlined JavaScript function keeps its own instructions; a runtime builtin inlined at a call, and the root stack's stores and reloads around a call, are charged to the instruction of the call.
 
-The `ctk.v1` fragment adds `fn.refusals()` (`events("refused")`), `fn.final(spec)` (`stages("mid").last().nodes(spec)`) and `describe()` on functions and variants.
+The `ctk.v1` fragment adds `fn.refusals()` (`events("refused")`), `fn.final(spec)` (`stages("mid").last().nodes(spec)`), `fn.native(spec)` for direct-call measurements and `describe()` on functions and variants. Use `fn.describe().tracks` to see which tracks the capture recorded for this function. The list from `fn.tracks()` includes every supported track, even when native profiling was off.
 
 ## Examples
 
